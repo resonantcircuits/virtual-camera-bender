@@ -1,0 +1,6 @@
+# The toolchain the gates run on, so that fmt, clippy and the tests agree on every
+# machine. Raise it deliberately, with the lints it brings fixed in the same commit.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
