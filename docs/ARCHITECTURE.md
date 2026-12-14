@@ -969,9 +969,11 @@ Tests of the public API live in `crates/*/tests/`, one file per area (`math`, `n
 `timing`, `config`, `stages`, `clean_camera`, `readout_afe`, `bus`, `codec`,
 `simulator`, `interactive`, `servo`, `optics`, `power`, `capture`, `memory`,
 `milestone3_plumbing`, `sensor_bend`, `reset`, `stage19_plumbing`, `serial`, `leak`,
-`huffman`, `jpeg_buffer`, `jpeg_path`, `jpeg_quality`, `cfa_phase`, `lens`, `defects`,
-`stage22_plumbing`, `random`, `drift`, `golden`, `io`, `video`, `cli`, and the app's
-panels, render worker, video, export and viewport); the `test-util` feature exposes internal state to them. They assert physical
+`huffman`, `jpeg_buffer`, `jpeg_path`, `long_edge`, `jpeg_quality`, `cfa_phase`, `lens`,
+`defects`, `stage22_plumbing`, `random`, `drift`, `golden`, `io`, `video`, `cli`, and the
+app's panels, inspector, randomizer, gallery and lab, drift, render worker, video,
+export, shortcuts, offscreen screenshots and viewport); the `test-util` feature exposes
+internal state to them. They assert physical
 properties and invariants, never restated constants: a 1 kHz square injection crosses
 zero twice per cycle, equal drivers meet at half rail, the divider skips pixel-rate
 edges, flat fields stay flat, the rail of an unloaded camera is the nominal to the bit,
