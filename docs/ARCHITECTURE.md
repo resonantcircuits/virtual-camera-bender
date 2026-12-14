@@ -69,7 +69,7 @@ reads it back. The module docs hold the formulas; this section states the contra
 | ISP | `isp::clamp_black` | `Codes`, `Rail` → `Raw` | camera `[isp]` `[adc]` `[power]` | – |
 | Memory | `memory::bend` | `Raw` in place | camera `[memory]`; preset `[bend.memory]` | SDRAM content, contacts, decaying cells |
 | ISP | `isp::develop`, `isp::meter` | `Raw` → `Frame` | camera `[isp]` `[adc]` `[movie]`; preset `[isp]` | exposure and white-balance servos |
-| Codec | `codec::encode` | `Frame` in place | camera `[jpeg]` `[still]` `[movie]` | – |
+| Codec | `codec::encode` | `Frame` in place | camera `[jpeg]` `[still]` `[movie]`; preset `[readout] jpeg` | – |
 | Codec and memory, with `reaches_jpeg` | `codec::encode_scan`, `memory::bend_scan`, `codec::decode_scan` | `Frame` → scan (`Vec<u8>`) in place → `Frame` | as both, camera `[memory] jpeg_base` | the scan's words in the SDRAM |
 
 ### Scene
@@ -96,6 +96,28 @@ scene auto-exposure meters the sum and takes the extra light back, daylight whit
 balance turns it pink and grey world fights the cast, so the full-spectrum look
 comes out of the chain. Real NIR data, a fourth scene plane, would replace the
 estimate at the same point. The step has neither memory nor randomness.
+
+The lens images the colours at slightly different magnifications: lateral colour.
+`[lens] lateral_ca_frac = [red, blue]` is the radial shift of the red and blue images
+against green at the corner of the frame, as a fraction of the half diagonal,
+positive outward: the figure a lens test gives in per cent of the centre-to-corner
+distance. After the colour conversion, on the sensor's primaries, the red and blue
+planes are scaled about the optical axis by `1 + frac`, rows then columns through a
+normalised six-tap Lanczos window, so a sub-pixel shift stays sharp, a shift of zero
+skips the step and the bytes are a lens's without it, and the fraction holds at every
+sensor size. The A520's figure is unmeasured: Imaging Resource found "only very faint
+coloration" in the corners of the wide-angle frame and none at the other focal lengths,
+under a pixel at the corner, so the camera file keeps 0 (PROVISIONAL). With
+`[bend.optics]` a lens opened and reassembled badly replaces the figure
+(`lateral_ca_frac`, a missing or swapped element leaving several times the factory
+residual) and moves the optical axis `decentre_frac = [x, y]` half widths and heights
+off the frame's centre, an element seated off its axis: the shift grows from the axis,
+so the fringes widen towards the far side and the centre's dot moves too, the uniform
+lateral colour of a decentred element, and the vignetting centres on the axis. The
+near-infrared image takes red's magnification, the nearest band; it is defocused over
+several times any such shift. The filter's default in the section is removed, so a
+preset that bends only the lens sets `ir_cut_pulled_frac = 0`. The step has neither
+memory nor randomness.
 
 ### Sensor
 
@@ -161,6 +183,31 @@ in the units of the scene's metered luminance `s`, the scale becomes
 `(target - l) / s`, within the two stops, and two stops under wherever the leak alone
 reaches the target. The masked photosites stay dark, so the black clamp leaves the
 leak in the image. The leak keeps no state and draws no randomness.
+
+With the defect densities of `[bend.sensor]` the array is damaged; a clean A520 has
+its factory defects concealed, so the camera's nominal is none. Each density counts
+defects per megapixel of the native sensor. A blocked vertical register
+(`dead_columns_per_mpix`) passes no packet from beyond its defect, so the column is
+dark from the defect to the edge away from the horizontal register, whatever the light;
+a leaking register site (`hot_columns_per_mpix`) adds 2 % to 50 % of a full well to
+every packet that crosses it, a dark current that follows the temperature, so the
+column is bright from the defect to that edge; a trap (`trap_columns_per_mpix`,
+`trap_capacity_e`, default 500 electrons) takes up to its capacity of every packet
+crossing it and releases a fraction of what it holds into each, over 20 to 200 native
+lines, so beyond it the column darkens where the signal lies below the capacity, is
+hardly touched far above it, and trails behind bright runs; a cluster
+(`dead_clusters_per_mpix`, `hot_clusters_per_mpix`) is a few adjacent photosites that
+collect nothing, or a dark charge of a tenth of a well to two wells at the nominal
+exposure, growing with the exposure and the heat (strengths PROVISIONAL). The
+register defects act on the packets as they leave, after the well, the bloom and the
+smear; the demosaic turns a one-column defect into a coloured pair. The defects are the
+unit's: hashed from the camera's `unit_seed`, column by native column and per 32 by 32
+native square for the clusters, each kind with its own salt, so they stay put through
+frames, seeds and other sections, and a higher density keeps a lower one's defects.
+The virtual sensor shows each at full strength at the photosite or column that holds
+the native one's centre, so a 300 px render shows the native render's defects, larger;
+the hot photosites, hashed per virtual photosite, thin out instead. The section keeps
+no state.
 
 ### Readout
 
@@ -349,6 +396,22 @@ bilinear), applies the colour matrix, bins movie frames, applies tone curve and 
 through one table, then noise reduction and an unsharp mask on `Y'CbCr`, radii as
 fractions of the frame width. The matrix is a stand-in (dcraw's S60).
 
+A preset's `[isp] cfa_phase = [dx, dy]`, each 0 or 1, shifts the processor's idea of
+the mosaic against the sensor's: it takes the site at `(x, y)` for the colour the
+sensor has at `(x + dx, y + dy)`, a start-of-line or start-of-frame count off by one,
+or the wrong sensor table in the firmware. Every step that reads a site's colour, the
+white balance's gains, the demosaic, grey world and the servos' channel means, takes it
+from there; the black clamp, one level per line, the normalisation and the saturation
+clip treat every site alike, and the sensor and the AFE's pixel gains keep the true
+mosaic. `[1, 0]` and `[0, 1]` develop the greens as red and blue, a maze along every
+edge under a magenta cast at the daylight gains; `[1, 1]` swaps red and blue with the
+wrong gain on each, so neutrals turn warm. The metering measures what the processor
+believes: grey world and the white-balance servo take the cast of `[1, 0]` back to grey
+and keep the maze, the exposure servo weighs the believed channel means, and scene
+auto-exposure weighs the prepared scene's channels as those means would, each true
+channel by the weights of the colours its sites are taken for, so the servo's first step
+after a scene-metered frame stays put.
+
 `meter` runs the servos after each frame on the bent raw, as DIGIC meters the data it
 receives. With `ae_mode = "servo"` the next frame's exposure scale moves towards
 `scale * ae_target / luminance`, the luminance being the raw's channel means through
@@ -446,7 +509,11 @@ the length of the last frame's scan while the path runs.
 Encode and decode in place: BT.601 `Y'CbCr`, 4:2:2 subsampling, 8 by 8 DCT,
 `round(F / Q)` to integer coefficients with the measured Canon tables at the mode's
 quality, then dequantisation, inverse DCT and chroma upsampling (repetition or
-libjpeg's triangle filter).
+libjpeg's triangle filter). A preset's `[readout] jpeg` picks another of the camera's
+tables (`superfine`, `fine`, `normal`) in either mode, as the camera's menu does; an
+unknown name fails to parse, naming the three. The same parameters drive the scan's path
+below, so the override reaches the compressed buffer too: the scan of the tests'
+gradient scene shrinks fivefold from superfine to normal.
 
 Between the quantiser and the decoder lies the scan, the file's bytes after its
 headers. The entropy coder (`codec::encode_scan`) is baseline sequential Huffman coding
@@ -588,6 +655,15 @@ draws depend on the frame index alone. The leak's `spread_frac` is a fraction of
 sensor's width or height at the virtual size, so a match-input render shows the native
 glow downscaled, and its charge scales with the exposure time as the scene's does.
 
+Of the stage 22 models, the lateral colour is a fraction of the half diagonal and the
+decentring a fraction of the half width and height, so a match-input render shows the
+native fringes downscaled. The sensor's defects are the native sensor's, at the same
+fractions of the frame at every size and one photosite or column wide on the virtual
+sensor, so a small sensor shows the native render's defects larger, as it shows the
+bends' structures; a trap's release time counts native lines, `native_height /
+sensor_height` of them per virtual row, so its trail keeps its share of the frame. The
+mosaic phase and the JPEG quality carry no size.
+
 ## 5. Determinism and randomness
 
 All randomness lives in `noise`. Each stage seeds itself with
@@ -644,6 +720,14 @@ instant no raw line shares continues the path from a stream of its own (salt
 raw's span, with their cells' masks, kept like the raw's across frames and presets, so
 a burst read across a contact's change finds the last frame's scan. The scan's buffer
 itself is working memory, rewritten every frame.
+
+The stage 22 models add one hash and no state. The defects hash the camera's
+`unit_seed` with salts of their own (`sensor.defect.blocked`, `.leaking`, `.trap`,
+`.dead-cluster`, `.hot-cluster`) at native columns and native squares, resolved once per
+configuration into a list of sites, so a unit keeps its defects in every frame, preset
+and seed; the shot noise of the charge they add hashes the sensor's stage seed with
+the frame index, as the scene's does. A trap starts empty in every frame. The lateral
+colour, the mosaic phase and the JPEG quality have neither randomness nor state.
 
 The contract: the same sequence of scenes and indices, from a fresh simulator or after
 `Simulator::reset`, with the same camera, preset and seed, is identical byte for byte.
@@ -721,7 +805,9 @@ nominal_exposure_s` calibrates the sensitivity; `[still]` and `[movie]` each giv
 charge from unit near infrared relative to the green channel's from reference white;
 `[lens] nir_defocus_frac` is the blur of the NIR image as a fraction of the width and
 `filter_edge_blur_frac` the width of the IR-cut filter's shadow as a fraction of the
-height. `[logic]` describes the bend's 74HC chips, including input protection
+height; `lateral_ca_frac` (default `[0, 0]`, each within ±0.05) the red and blue
+images' shift against green at the corner as a fraction of the half diagonal. `[sensor]
+cfa` is one of the four Bayer phases, `RGGB`, `GRBG`, `GBRG` or `BGGR`. `[logic]` describes the bend's 74HC chips, including input protection
 (`clamp_diode_v`, `clamp_r_ohm`, `input_leak_mohm`). `[power]` describes the 3.3 V rail
 (`rail_v`, `source_ohm`, `decoupling_uf`, `quiescent_ma`) and its failure thresholds
 (`afe_uvlo_v`, `logic_min_v`, `dsp_brownout_v`, each below `rail_v`) with the AFE's
@@ -752,7 +838,9 @@ table of `docs/research/a520-technical.md`: **A** measured or stated for the A52
 same class, **D** derived; or **PROVISIONAL**, a placeholder or choice awaiting
 validation.
 
-A preset needs only `camera`. `[readout]` sets mode, resolution and orientation;
+A preset needs only `camera`. `[readout]` sets mode, resolution and orientation, and
+`jpeg` the quality the camera writes (`superfine`, `fine` or `normal`, replacing the
+mode's);
 `[scene]` the highlight headroom; `[sensor]` the exposure time `exposure_s`, which
 replaces the camera's in either mode (positive and finite; a sensor `iso` would join
 it there); `[bend.bus]` source pins, target, function, `cap_uf`,
@@ -773,6 +861,12 @@ milestone 4 bends: `[bend.sensor]` the CCD's `temperature_c` (−40 to 150 °C) 
 `substrate_v`, each optional and defaulting to the camera's, so an empty section is
 the unbent camera; `[bend.reset]` the reset gate's `drop_hz`, `hold_px` (at least 1,
 default 8) and `reset_frac` (0 to 1, default 1), inert at no drops and full resets.
+Stage 22: `[isp] cfa_phase` (`[dx, dy]`, each 0 or 1); `[bend.optics]`
+`lateral_ca_frac` (`[red, blue]`, each within ±0.05, replacing the camera's) and
+`decentre_frac` (`[x, y]`, each in `[-1, 1]`, default `[0, 0]`); `[bend.sensor]`
+`dead_columns_per_mpix`, `hot_columns_per_mpix`, `trap_columns_per_mpix`,
+`dead_clusters_per_mpix` and `hot_clusters_per_mpix` (each 0 to 100, default 0, written
+only when set) and `trap_capacity_e` (above 0, at most 150,000, default 500).
 The stage 19 bends: `[bend.memory]` gains `[[bend.memory.data_faults]]`, the address
 faults' fields on the data pins, one fault a pin, and the SDRAM's `temperature_c` (−40
 to 150 °C, default the camera's reference); `[bend.serial]` `bit_error` (0 to 1,
@@ -790,7 +884,8 @@ current times the exposure time: at the camera's exposure a daylight frame shows
 heat from about 110 °C, and the glow wants a dark scene and a long exposure.
 
 To add a camera, write a camera file with a confidence letter and citation per value
-and name it in a preset; the RGGB mosaic and the selector banks are still code. To add
+and name it in a preset; the mosaic is one of the four Bayer phases, and the selector
+banks are still code. To add
 a bend, model it in the stage whose circuit it changes: a `[bend.<name>]` struct with
 unit-suffixed fields and validation, resolved into that stage's `Params`, cross-frame
 memory in its `State`, randomness from the stage seed with a new salt, sub-line
@@ -805,7 +900,8 @@ Tests of the public API live in `crates/*/tests/`, one file per area (`math`, `n
 `timing`, `config`, `stages`, `clean_camera`, `readout_afe`, `bus`, `codec`,
 `simulator`, `interactive`, `servo`, `optics`, `power`, `capture`, `memory`,
 `milestone3_plumbing`, `sensor_bend`, `reset`, `stage19_plumbing`, `serial`, `leak`,
-`huffman`, `jpeg_buffer`, `jpeg_path`, `golden`, `io`, `video`, `cli`, and the app's
+`huffman`, `jpeg_buffer`, `jpeg_path`, `jpeg_quality`, `cfa_phase`, `lens`, `defects`,
+`stage22_plumbing`, `golden`, `io`, `video`, `cli`, and the app's
 panels, render worker, video, export and viewport); the `test-util` feature exposes internal state to them. They assert physical
 properties and invariants, never restated constants: a 1 kHz square injection crosses
 zero twice per cycle, equal drivers meet at half rail, the divider skips pixel-rate
@@ -821,7 +917,13 @@ smears a still where the scene does not, the scan decodes bit-exactly on every
 subsampling and quality and through the SDRAM without a fault renders the direct round
 trip's bytes, a flipped bit of the scan leaves the MCU rows before it and a restart
 marker ends its damage, a fault above the raw leaves the frame alone while
-`reaches_jpeg` is off, every bend replays identically from power-on.
+`reaches_jpeg` is off, the normal tables write a scan a fifth of superfine's with block
+edges stepping more than twice the steps within, a `[1, 1]` phase swaps the red and blue
+of a flat colour, the scene meter and the exposure servo agree through a shifted
+mosaic, a white dot's red image moves out by its fraction at the corner and not at the
+centre at every sensor size without widening, a blocked register is dark from its
+defect to the edge under any light, a trap takes the shadows and spares the highlights,
+every bend replays identically from power-on.
 There is no random-input framework. Video tests generate clips with ffmpeg and skip
 without it.
 
@@ -931,6 +1033,16 @@ reset drag's stretches, 68.0 ms against 65.5 ms; `readout::read` 1.21 ms against
 1.02 ms. Whole frames take 164.1 ms against 166.2 ms clean, 237.1 against 238.3 ms
 with the HPF bend, and between 1.3 % less and 1.2 % more over the other presets.
 
+The stage 22 models were timed on the Apple M2 while other work loaded it (load average
+13 to 17), so the fastest of 20 samples is given, from two runs. The lateral colour of
+a decentred lens raises `scene::prepare` from 7.9 to 16.0 ms, two separable six-tap
+passes over the red and blue planes, and with the IR-cut filter removed from 20.9 to
+34.0 ms, the NIR plane scaled as well. A damaged array (two blocked, one leaking and
+two trapping registers and five dead and five hot clusters per megapixel) leaves
+`sensor::expose` at 45 to 47 ms, the shifted mosaic `isp::develop` at 37 to 38 ms, and
+the normal tables `codec::encode` at 13 to 14 ms. Without their settings the stages
+take their earlier paths. Whole frames scattered too much under the load to time.
+
 ## 9. Extension points and known limitations
 
 Extension points are the `[bend.*]` sections, camera files, new stages in
@@ -1022,3 +1134,16 @@ across a contact's change it finds the power-up content or this frame's raw, nev
 earlier frame's scan: `a11`'s repeated strips need a running camera. A movie frame's
 scan is short (about 47 KB, eleven bursts, under 2 ms of each 67 ms frame), so a
 contact at a few hertz rarely meets it.
+
+The stage 22 models add theirs. The lateral colour is first order, a difference of
+magnification, without the higher orders that grow faster towards the corner or the
+spread of each colour over its dye's band, and the A520's own figure is unmeasured and
+left at 0. A decentred element moves the lateral colour's centre and the vignetting's
+but not the focal plane: the tilt and coma that would soften one side need a lens blur
+the model lacks. The mosaic phase shifts the processor's idea of the mosaic by whole
+sites only. The defects' strengths, the clusters' shape, the traps' release times and
+the register's capacity are PROVISIONAL; a trap is one pocket with one release time
+that starts each frame empty, a blocked register's cells beyond the defect carry no
+dark charge or smear of their own, and the processor has no defect map to conceal any
+of them. The hot photosites are still hashed per virtual photosite, so they thin out
+on a small sensor where the defects keep their count.
