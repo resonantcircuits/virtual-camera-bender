@@ -33,9 +33,10 @@ once, with no preview.
 The camera keeps running between renders, as a real one does: oscillator phases,
 the bus capacitor's charge, the servos and running clock faults carry over, and each
 render is the next frame. Rewiring the bus bend resets the bend alone ("circuit
-reset" in the status line); moving the filter, the sensor's temperature or bias, the
-light leak, the reset gate, the serial link's bit error, the oscillator, the rail's
-loads, an address or data fault or the SDRAM's temperature keeps everything running.
+reset" in the status line); moving the filter, the lens, the sensor's temperature or
+bias, its defects, the light leak, the reset gate, the serial link's bit error, the
+oscillator, the rail's loads, an address or data fault, the SDRAM's temperature, the
+processor's mosaic phase or the JPEG quality keeps everything running.
 Readout → "Reset circuit" powers the camera off and on; the next full render is
 exactly what `vcb render` writes.
 
@@ -43,15 +44,17 @@ exactly what `vcb render` writes.
 
 The strip at the top of the inspector shows the signal path, Scene → Sensor →
 Readout → AFE → ADC → Bus → Clock → Processor → Memory → JPEG. Stages with a bend
-switched on, or with processor overrides, are lit: the scene by the optics, the
-sensor by the sensor bend or a light leak, the readout by the clocks, the AFE by its
-bend, the reset gate or the serial link, the memory by its bend, and the AFE, the
-bus and the processor also by a loaded supply rail, which feeds all three. Click a
-stage to scroll to the panel of what bends it, or to its own panel when nothing
-does. Bend panels have an on/off switch in their title, with its position named
-beside it, and remember their settings while off; the sensor bend, the light leak,
-the reset gate and the serial link, blocks in the Sensor and AFE panels, have theirs
-beside the block's name.
+switched on, or with processor overrides, are lit: the scene by the optics (the
+filter or the lens), the sensor by the sensor bend, a damaged array or a light leak,
+the readout by the clocks, the AFE by its bend, the reset gate or the serial link, the
+memory by its bend, the JPEG by a compressed buffer in the bent memory or by a JPEG
+quality the preset picks (a click leads to the Readout panel, where it is set), and
+the AFE, the bus and the processor also by a loaded supply rail, which feeds all
+three. Click a stage to scroll to the panel of what bends it, or to its own panel when
+nothing does. Bend panels have an on/off switch in their title, with its position
+named beside it, and remember their settings while off; the lens, the sensor bend,
+the damaged array, the light leak, the reset gate and the serial link, blocks in the
+Optics, Sensor and AFE panels, have theirs beside the block's name.
 
 **Scene.** *Headroom* (×, 1 to 16): how much brighter than reference white the
 input's clipped white really was; 1 takes the photo as it is. *Shoulder start* (% of
@@ -67,6 +70,28 @@ assumption that green means chlorophyll, which reflects several times its green 
 infrared (4 is a typical leaf); 0 treats leaves as any other surface. *Red*, *Green*
 and *Blue weight* (×, 0 to 1): each colour's share of the infrared; the default 0.58,
 0.38 and 0.04 keeps a blue sky dark.
+
+*Lens* (a block at the end of the panel with its own switch; the lens as the factory
+built it or reassembled). A lens taken apart and put back badly images the colours
+apart. *Red shift* and *Blue shift* (% at corner, −2 to 2): how far the red and the
+blue image lie from the green one at the corner of the frame, in percent of the
+distance from the centre to the corner, positive outward, the figure a lens test
+reports; each starts dimmed at the camera's own figure, 0 on
+the A520, whose lateral colour is unmeasured and under a pixel, and ↺ returns it
+there. Lens tests call 0.15 % severe; an element swapped or left out leaves several
+times that. Red out and blue in fringe a bright object red on its side away from the
+axis and blue on the side towards it. *Decentre x* (% of half width, −100 to 100) and *Decentre y* (% of half height):
+the optical axis moved off the frame's centre by an element seated off its axis,
+positive right and down in the sensor's landscape orientation, so in a portrait frame
+they turn with the picture: the fringes vanish at the axis and widen towards the far
+side, and the vignetting centres on the axis. Below, how far red and blue land from
+green at the far corner in photosites of the native sensor: a fresh lens, red 0.4 %
+out and blue 0.3 % in on a centred axis, puts red 5.7 photosites out and blue 4.3 in
+at the corners. The two switches share one section: a lens reassembled with the
+filter seated writes the filter in place, so the lens knobs never pull it. In the
+preset it is `[bend.optics]` with `lateral_ca_frac = [red, blue]` (fractions, 0.004
+for 0.4 %; left out at the camera's figure), `decentre_frac = [x, y]` (fractions of
+the half width and height) and, for the lens alone, `ir_cut_pulled_frac = 0`.
 
 **Sensor.** *Exposure* (ms, 1 to 100 is typical; the camera's is 8): the
 integration time, saved with the preset. Light scales with it, so doubling it
@@ -86,6 +111,31 @@ below it the well deepens but the drain takes less and nothing at all 2 V below,
 highlights bloom along their columns and the movie mode's smear grows. Below, the
 dark current as a multiple of the camera's at 25 °C, and the full well in electrons
 at the set bias, with what is left of the drain below nominal.
+
+*Damaged array* (a block after the sensor bend with its own switch; the array intact
+or damaged). Static, age or a fall damages the CCD after the factory, whose defect map
+the processor uses to hide its own defects, so the new ones show. Each density is per
+megapixel of the native sensor, none or 0.1 to 100 on a logarithmic knob; on the
+A520's 3.9 megapixels a density of 1 places about four defects of its kind. *Dead
+columns*: vertical registers blocked or shorted, so no charge from beyond the defect
+reaches the readout and the column is dark from the defect to the edge away from the
+horizontal register, whatever the light. *Hot columns*: leaking sites in the
+registers, which add a dark charge to every packet that crosses them, so the column is
+bright from the defect on, brighter with the heat. *Trap columns*: charge traps that
+take up to *Trap capacity* (e, 10 to 150 000, dimmed at the core's 500 until moved)
+from every packet and give it back slowly, so the column darkens where the charge is
+low and trails behind bright runs, and bright ground hides it. *Dead clusters* and *Hot
+clusters*: a few adjacent photosites that collect nothing, or a strong dark charge
+that grows with the exposure and the heat. The demosaic turns a one-column defect into
+a dotted coloured pair at 1:1. The sites belong to the unit, hashed from the camera
+file's `unit_seed`, so every frame and every seed shows the same defects, at the same
+places at every size, one photosite or column wide: a preview shows them bold, a native
+still as hairlines. The sensor's columns run across a portrait frame. Below, the
+defects the densities place on this unit's native sensor. The two switches share
+`[bend.sensor]`; each writes only its own fields. In the preset they are
+`dead_columns_per_mpix`, `hot_columns_per_mpix`, `trap_columns_per_mpix`,
+`trap_capacity_e`, `dead_clusters_per_mpix` and `hot_clusters_per_mpix`, left out at 0
+and at the default capacity.
 
 *Light leak* (a block at the end of the panel with its own switch; the body sealed or
 open). Light that gets in behind the lens, through a drilled hole, an opened seam or
@@ -123,7 +173,14 @@ sized in sensor pixels and lines, so a small virtual sensor shows them large, as
 previews do; the camera's own 4 MP sensor is the native resolution. Off, or a file
 smaller than the limit, keeps the file's size; the knob keeps its setting while you
 try native. In the preset it is `[readout] long_edge`, and `--long-edge` on the
-command line. *Orientation*: how the camera is held; auto turns it for tall images.
+command line. *JPEG quality* (superfine, fine or normal): the compression the
+photographer picks in the camera's menu, one of the camera's own quantisation tables,
+dimmed at the readout mode's own (superfine for stills, normal for movies) until
+picked, and ↺ returns it; normal smooths the grain of a sky into soft blotches and
+blocks fine detail, most visible on a small sensor. It reaches the still and the movie
+alike, and the compressed buffer in a bent memory. In the preset it is `[readout]
+jpeg`, and `--jpeg` on the command line. *Orientation*: how the camera is held; auto
+turns it for tall images.
 *Seed* (0 to 4 294 967 295): the noise; R draws a new one. Below: the derived sensor and
 output size, with the long edge that limits them, and the clocks.
 
@@ -205,15 +262,24 @@ the sensor's line start; the panel shows how far each line slips, and a wider wi
 holds every line.
 
 **Processor.** Every value starts dimmed at the camera's own setting; moving it
-overrides it in the preset, ↺ returns it. *White balance*: daylight gains, auto
+overrides it in the preset, ↺ returns it. *Mosaic phase* (RGGB, GRBG, GBRG or BGGR):
+the colour-filter layout the processor assumes, named as it reads the sensor, the
+A520's RGGB dimmed: a start-of-line or start-of-frame count off by one, or the wrong
+sensor table in a firmware. One column (GRBG) or one row (GBRG) off, the processor
+develops the greens as red and blue and the reds and blues as green: a maze along
+every edge under a magenta cast at the daylight gains, which auto white balance takes
+back; both (BGGR) swap red and blue under each other's gains, so neutrals turn warm.
+The sensor and the AFE keep the true mosaic. The hint under it says what the processor
+makes of the sensor. In the preset it is `[isp] cfa_phase = [dx, dy]`, each 0 or 1.
+*White balance*: daylight gains, auto
 (grey world per frame) or servo (follows the scene with a lag); *Red* and *Blue
 gain* (×, 1 to 3); *Servo lag* (s, 0.1 to 2). *Tone*: *Contrast* (×, 0.8 to 1.6),
 *Toe* (% of white, 0 to 5), *Shoulder* (% of range, 0 to 30). *Chroma NR* and *Luma
 NR* (px, 0 to 5) blur colour and flat luma; *Sharpen radius* (px, 0.5 to 2) and
 *gain* (×, 0 to 1.5) set the unsharp mask. *Auto-exposure*: fixed, scene (meters
 each frame) or servo (lags, as in movie mode), with *Target* (% of white, 10 to
-30) and *Servo lag* (s). The JPEG encoder's quality and chroma subsampling are shown
-read-only.
+30) and *Servo lag* (s). The JPEG encoder's quality in effect, the preset's or the
+camera's for the readout mode, and its chroma subsampling are shown read-only.
 
 **Memory** (bend; the switch leaves the SDRAM stock or bends it). The processor
 stores the raw frame in its SDRAM and reads it back a frame later. Three things a
@@ -467,3 +533,21 @@ The other bends start from the clean camera (`a520-clean`):
     reset sample landing ten pixels late (`a520-reset-ghost`), starved vertical clocks
     (`a520-a540-melt`) and a glitching horizontal register (`a520-a530-warp`). Open a
     video to see the hum roll and the clock faults move from frame to frame.
+16. **A processor out of step.** Set Processor → *Mosaic phase* to GBRG: the frame
+    turns magenta, and at 1:1 every edge breaks into a maze. Set White balance to
+    Auto and grey world takes the cast back, leaving a pale green sky over magenta
+    water with the maze in it (`a520-zipper`); BGGR instead swaps red and blue, an
+    orange sky without a maze.
+17. **A damaged sensor.** Switch on Sensor → *Damaged array*, which starts with a few
+    of each defect: dark lines run across the portrait sample from their defects to
+    its right edge, with coloured specks; at 1:1 each line is a dotted pair. Raise *Hot
+    columns* to 2 per MP and bright lines join them, white, pink or orange where the
+    leak clips a channel; set *Trap columns* to 2 with a *Trap capacity* of 4000 e and
+    the traps darken their columns where the charge is low, in the water and the grass
+    (`a520-broken-panel`). Set Readout → *Resolution* to match input and *Long edge* to
+    300 px: the same defects, at the same places, stand out bold.
+18. **A tourist's compact.** Pick Readout → *JPEG quality* Normal, then switch on
+    Optics → *Lens* and move *Decentre x* to 30 %: at the size of the screen the
+    photograph is almost fine, at 1:1 the rocks at the foot of the frame take wide red
+    and blue fringes, the sky's grain has gone to soft blotches, and the filter stays
+    seated. `a520-tourist` is gentler, 0.2 % and −0.15 %.
