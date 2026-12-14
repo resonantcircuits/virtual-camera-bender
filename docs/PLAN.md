@@ -1283,3 +1283,46 @@ new defects keep their count; `a520-loose-sync` holds the picture less often in 
 mode than its notes say (not traced). Open for the user: the camera's `cte`, 0.99999,
 is the datasheet's worst case and sets the size of the clean camera's edge tint; the
 vertical roll and the post stage's two candidates remain undecided.
+
+### Status (2026-12-14, later)
+
+Stage 22 is complete: 22d, the controls for the four models (a Lens block in the
+Optics panel, a Damaged array block in the Sensor panel, the JPEG quality in the
+Readout panel, the mosaic phase in the Processor panel), the presets `a520-zipper`,
+`a520-broken-panel` and `a520-tourist` with goldens, 35 presets in all, the guide and
+`docs/research/stage22-tuning-notes.md`.
+
+Milestone 6, merged and pushed on `main` so far, gates green on the Mac with 62 suites
+and 706 tests, the core and the CLI checked on the Linux VM after stage 23a:
+
+- **23a, `vcb_core::random`.** The range table (`Ranges::new(&Camera)`, 111 ranges
+  keyed by file path, built from destructured section structs so a new field fails to
+  compile), the bands, nine families over twelve sections, ten archetypes, `roll`,
+  `roll_family`, `roll_section`, `clear`, names and descriptions. The rolled name
+  lives in the preset's description, `"Name: story."`, since the schema has no name
+  field. Every weight and cap is in `random/tuning.rs`, every clean and destroyed end
+  in `random/table.rs`; a test pins the bytes of 24 rolls.
+- **23b, `vcb roll`.** `--family`, `--severity`, `--seed`, `--count`, `--out`; a clock
+  seed is printed with the flag that repeats the run; `--from` with `--family` or
+  `--section` re-rolls part of a preset; a different preset of the same name is never
+  overwritten.
+- **23c, the randomizer in the app.** A Randomize bar (band, New camera, the nine
+  families, Back and Forward over rolls and preset changes, the seed), a die and a
+  reset on every bend block, every knob reading its bounds, scale, default and unit
+  from the core's table. Three of the table's ranges took the stage 22d knobs' bounds
+  (lateral colour 2 %, the defects' smallest step 0.1, the trap capacity from 10 e).
+  An offscreen screenshot route (`cargo run --release -p vcb_app --example screenshot`)
+  draws the real app into a texture without a window, because `VCB_APP_SCREENSHOT`
+  gives nothing while the display sleeps.
+- **23e, drift.** `[drift]` with `wander_frac`, `speed_hz` and `jog_hz` (the plan's
+  `amount` and `speed`, renamed for the guidelines' units in names): what the preset
+  sets wanders on a smooth seeded track as a fraction of each knob's clean-to-destroyed
+  span, a frame's values depending on its time alone, inert at time 0 so frame 0 is the
+  still's bytes; jogs change one discrete setting; each range carries a `Motion`
+  (wander, jog, or fixed with its reason). `Simulator::drift_to`, `vcb render-video`.
+  Drift got no section or family of its own, so the roller's pinned bytes held.
+
+In progress: stage 23d (the lab in the gallery, the Drift panel, play and export
+applying drift, and a first `random::roll_drift`) and stage 23f (feel). After them a
+review pass over the milestone's new code and the documents. Not yet seen by a
+person: every control built since stage 15, the Randomize bar, the dice, the lab.
