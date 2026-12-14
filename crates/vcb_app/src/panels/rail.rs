@@ -15,25 +15,39 @@ use vcb_core::camera::Power;
 use vcb_core::preset::RailBend;
 use vcb_core::{Camera, Preset, math};
 
-use crate::panels::{self, Edit, Knob, PanelId};
+use crate::panels::{self, Bench, Block, Dial, Edit};
 
-/// The load knobs: up to 5 A, logarithmic, with zero for none.
-pub const CURRENT: Knob = Knob::log(0.0..=5000.0, 1.0, " mA");
+/// The steady load knob: in milliamperes, logarithmic, with zero for none.
+pub const LOAD: Dial = Dial::new("bend.rail.load_ma");
 
-/// The spike-rate knob: up to 100 a second, logarithmic, with zero for none.
-pub const SPIKE_RATE: Knob = Knob::log(0.0..=100.0, 0.01, " Hz");
+/// The spike current knob: in milliamperes, logarithmic, with zero for none.
+pub const SPIKE_CURRENT: Dial = Dial::new("bend.rail.spike_ma");
 
-/// The spike-length knob: 10 µs to 100 ms, logarithmic.
-pub const SPIKE_LENGTH: Knob = Knob::log(0.01..=100.0, 0.01, " ms");
+/// The spike-rate knob: spikes a second, logarithmic, with zero for none.
+pub const SPIKE_RATE: Dial = Dial::new("bend.rail.spike_hz");
 
-/// The ripple knob: up to 1 V peak, logarithmic, with zero for none.
-pub const RIPPLE: Knob = Knob::log(0.0..=1000.0, 0.1, " mV");
+/// The spike-length knob: in milliseconds, logarithmic.
+pub const SPIKE_LENGTH: Dial = Dial::new("bend.rail.spike_ms");
 
-/// The ripple-frequency knob: 1 Hz to 100 kHz, logarithmic.
-pub const RIPPLE_FREQUENCY: Knob = Knob::log(1.0..=100_000.0, 1.0, " Hz");
+/// The ripple knob: peak millivolts, logarithmic, with zero for none.
+pub const RIPPLE: Dial = Dial::new("bend.rail.ripple_mv");
 
-/// The source-impedance knob: 10 mΩ to 100 Ω, logarithmic.
-pub const SOURCE: Knob = Knob::log(0.01..=100.0, 0.01, " Ω");
+/// The ripple-frequency knob: in hertz, logarithmic.
+pub const RIPPLE_FREQUENCY: Dial = Dial::new("bend.rail.ripple_hz");
+
+/// The source-impedance knob: in ohms, logarithmic, dimmed at the camera's own.
+pub const SOURCE: Dial = Dial::new("bend.rail.source_ohm");
+
+/// Every knob of the panel.
+pub const DIALS: [Dial; 7] = [
+    LOAD,
+    SPIKE_CURRENT,
+    SPIKE_RATE,
+    SPIKE_LENGTH,
+    RIPPLE,
+    RIPPLE_FREQUENCY,
+    SOURCE,
+];
 
 /// The supply-rail bend's switch and values.
 #[derive(Debug, Clone, PartialEq)]
@@ -89,11 +103,12 @@ impl RailPanel {
     }
 
     /// Draws the panel for `camera`, whose `[power]` section describes the rail.
-    pub fn show(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+    pub fn show(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, camera: &Camera) -> Edit {
         let mut edit = Edit::default();
         edit.record(&panels::bend_header(
             ui,
-            PanelId::Power.title(),
+            bench,
+            Block::Rail,
             &mut self.enabled,
             "Supply rail",
             ["regulated", "loaded"],
@@ -112,7 +127,7 @@ impl RailPanel {
                     "Steady load",
                     "Current drawn from the rail beyond the camera's own: LEDs, an added oscillator, a pot to ground",
                     &mut bend.load_ma,
-                    &CURRENT,
+                    &bench.knob(&LOAD),
                 );
                 panels::knob_row(
                     ui,
@@ -120,7 +135,7 @@ impl RailPanel {
                     "Spike current",
                     "Current of each load spike: a flash charger or a lens motor starting",
                     &mut bend.spike_ma,
-                    &CURRENT,
+                    &bench.knob(&SPIKE_CURRENT),
                 );
                 panels::knob_row(
                     ui,
@@ -128,7 +143,7 @@ impl RailPanel {
                     "Spike rate",
                     "Mean number of spikes a second, arriving at random; one arriving during a spike extends it",
                     &mut bend.spike_hz,
-                    &SPIKE_RATE,
+                    &bench.knob(&SPIKE_RATE),
                 );
                 panels::knob_row(
                     ui,
@@ -136,7 +151,7 @@ impl RailPanel {
                     "Spike length",
                     "Duration of one spike",
                     &mut bend.spike_ms,
-                    &SPIKE_LENGTH,
+                    &bench.knob(&SPIKE_LENGTH),
                 );
             });
             panels::section(ui, "Source");
@@ -147,7 +162,7 @@ impl RailPanel {
                     "Ripple",
                     "Peak ripple of the converter or a weak battery; the rail sees it through the source impedance and the decoupling",
                     &mut bend.ripple_mv,
-                    &RIPPLE,
+                    &bench.knob(&RIPPLE),
                 );
                 panels::knob_row(
                     ui,
@@ -155,7 +170,7 @@ impl RailPanel {
                     "Ripple frequency",
                     "Frequency of the ripple; the rail is sampled once a line, so ripple faster than about half the line rate aliases",
                     &mut bend.ripple_hz,
-                    &RIPPLE_FREQUENCY,
+                    &bench.knob(&RIPPLE_FREQUENCY),
                 );
                 panels::override_row(
                     ui,
@@ -163,8 +178,8 @@ impl RailPanel {
                     "Source impedance",
                     "Output impedance of the regulator and battery; a dying battery raises it, and every milliampere then sags the rail further",
                     &mut bend.source_ohm,
-                    power.source_ohm,
-                    &SOURCE,
+                    bench.default(&SOURCE),
+                    &bench.knob(&SOURCE),
                 );
             });
             panels::hint(ui, &thresholds(power));

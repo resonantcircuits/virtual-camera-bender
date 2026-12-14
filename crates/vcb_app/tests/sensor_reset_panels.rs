@@ -8,11 +8,12 @@ use std::sync::Arc;
 use vcb_app::panels::afe::{self, ResetPanel};
 use vcb_app::panels::sensor::{self, SensorBendPanel};
 use vcb_app::panels::strip::Stage;
-use vcb_app::panels::{PanelId, Panels};
+use vcb_app::panels::{Dial, Knob, PanelId, Panels};
 use vcb_app::presets;
 use vcb_app::render::{Job, Renderer};
 use vcb_core::math;
 use vcb_core::preset::{AfeBend, RailBend, ResetBend, Resolution, SensorBend};
+use vcb_core::random::Ranges;
 use vcb_core::{Camera, Preset, Reconfigured, Scene, Simulator};
 
 fn root() -> &'static Path {
@@ -343,24 +344,33 @@ fn the_reset_readout_shows_the_swing_from_the_camera() {
     );
 }
 
+/// The knob `dial` makes from the A520's range table.
+fn knob_of(dial: &Dial) -> Knob {
+    dial.knob(&Ranges::new(&camera()))
+}
+
 #[test]
 fn the_knobs_show_their_units_and_span_the_defaults() {
     let camera = camera();
     let s = &camera.sensor;
-    assert_eq!(sensor::TEMPERATURE.format(70.0), "70 °C");
-    assert_eq!(sensor::TEMPERATURE.parse("-5 °C"), Some(-5.0));
-    assert_eq!(sensor::TEMPERATURE.parse("−5"), Some(-5.0));
-    let bias = sensor::bias_knob(&camera);
+    let temperature = knob_of(&sensor::TEMPERATURE);
+    assert_eq!(temperature.format(70.0), "70 °C");
+    assert_eq!(temperature.parse("-5 °C"), Some(-5.0));
+    assert_eq!(temperature.parse("−5"), Some(-5.0));
+    let bias = knob_of(&sensor::BIAS);
     assert_eq!(bias.format(13.5), "13.50 V");
     assert!(
-        close(*bias.range.start(), s.substrate_v - sensor::BIAS_SPAN_V)
-            && close(*bias.range.end(), s.substrate_v + sensor::BIAS_SPAN_V),
+        close(*bias.range.start(), s.substrate_v - 4.0)
+            && close(*bias.range.end(), s.substrate_v + 4.0),
         "the bias turns 4 V either way of the camera's: {:?}",
         bias.range
     );
-    assert_eq!(afe::DROPS.format(2000.0), "2000 Hz");
-    assert_eq!(afe::RUN.format(8.0), "8.00 px");
-    assert_eq!(afe::STRENGTH.format(afe::STRENGTH.scale.show(0.2)), "20 %");
+    assert_eq!(knob_of(&afe::DROPS).format(2000.0), "2000 Hz");
+    assert_eq!(knob_of(&afe::RUN).format(8.0), "8.00 px");
+    assert_eq!(
+        knob_of(&afe::STRENGTH).format(afe::STRENGTH.scale.show(0.2)),
+        "20 %"
+    );
 
     let reset = ResetBend::default();
     for (name, knob, value) in [
@@ -370,10 +380,10 @@ fn the_knobs_show_their_units_and_span_the_defaults() {
             &sensor::TEMPERATURE,
             sensor::DEFAULT_TEMPERATURE_C,
         ),
-        ("bias", &bias, s.substrate_v),
+        ("bias", &sensor::BIAS, s.substrate_v),
         (
             "bias at the drain's loss",
-            &bias,
+            &sensor::BIAS,
             s.substrate_v - s.drain_loss_v,
         ),
         ("missed pulses", &afe::DROPS, afe::DEFAULT_DROP_HZ),
@@ -381,6 +391,7 @@ fn the_knobs_show_their_units_and_span_the_defaults() {
         ("run length", &afe::RUN, reset.hold_px),
         ("sound reset", &afe::STRENGTH, reset.reset_frac),
     ] {
+        let knob = knob_of(knob);
         let shown = knob.scale.show(value);
         assert!(
             knob.range.contains(&shown),

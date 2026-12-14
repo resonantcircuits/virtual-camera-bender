@@ -567,8 +567,9 @@ fn optics(camera: &Camera, rows: &mut Rows<'_>) {
         linear(0.0, 4.0, 1.0, 1.8, nir_scale),
     );
     // A few thousandths read well with a decentre near 0.3 (stage 22b); 0.012 tears colour.
+    // The knob turns 2 % either way, a lens with an element missing; the core accepts 5 %.
     let [red, blue] = lateral_ca_frac.unwrap_or(camera.lens.lateral_ca_frac);
-    let ca = |clean, destroyed, default| linear(-0.05, 0.05, clean, destroyed, default);
+    let ca = |clean, destroyed, default| linear(-0.02, 0.02, clean, destroyed, default);
     rows.number("bend.optics.lateral_ca_frac[0]", "", ca(0.004, 0.012, red));
     rows.number(
         "bend.optics.lateral_ca_frac[1]",
@@ -611,8 +612,9 @@ fn sensor(camera: &Camera, rows: &mut Rows<'_>) {
     let v = substrate_v.unwrap_or(camera.sensor.substrate_v);
     let bias = linear((v - 4.0).max(0.0), v + 4.0, v + 0.5, v + 3.5, v);
     rows.number("bend.sensor.substrate_v", "V", bias);
-    // About one column a megapixel reads as a damaged sensor (stage 22b).
-    let density = |clean, destroyed, default| log([0.0, 100.0, 0.01], clean, destroyed, default);
+    // About one column a megapixel reads as a damaged sensor (stage 22b). The knob shows
+    // none, then 0.1 upward: below, a native sensor holds less than one defect.
+    let density = |clean, destroyed, default| log([0.0, 100.0, 0.1], clean, destroyed, default);
     let per = "/Mpx";
     rows.number(
         "bend.sensor.dead_columns_per_mpix",
@@ -629,8 +631,9 @@ fn sensor(camera: &Camera, rows: &mut Rows<'_>) {
         per,
         density(2.0, 8.0, trap_columns_per_mpix),
     );
+    // From a trap only a deep shadow feels, 10 e, to the core's limit.
     let capacity = log(
-        [1.0, 150_000.0, 1.0],
+        [10.0, 150_000.0, 10.0],
         4000.0,
         12_000.0,
         trap_capacity_e.unwrap_or(500.0),

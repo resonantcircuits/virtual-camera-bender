@@ -18,22 +18,25 @@ use eframe::egui::Ui;
 use vcb_core::preset::{Mode, ReclockBend};
 use vcb_core::{Camera, Preset, Timing};
 
-use crate::panels::{self, Edit, Knob, PanelId};
+use crate::panels::{self, Bench, Block, Dial, Edit};
 
-/// The oscillator knob: 9 to 54 MHz, a third to twice the A520's 27 MHz, in kilohertz steps.
-pub const OSCILLATOR: Knob = Knob::linear(9.0..=54.0, " MHz", 3);
+/// The oscillator knob: a third to twice the A520's 27 MHz, in kilohertz steps.
+pub const OSCILLATOR: Dial = Dial::new("bend.clock.osc_mhz").decimals(3);
 
 /// The drift knob: up to 1 % of slow wander, logarithmic, with zero for a steady oscillator.
-pub const DRIFT: Knob = Knob::log(0.0..=10_000.0, 1.0, " ppm");
+pub const DRIFT: Dial = Dial::new("bend.clock.drift_ppm");
 
-/// The drift-rate knob: 0.01 to 10 Hz, logarithmic.
-pub const DRIFT_RATE: Knob = Knob::log(0.01..=10.0, 0.01, " Hz");
+/// The drift-rate knob: logarithmic.
+pub const DRIFT_RATE: Dial = Dial::new("bend.clock.drift_hz");
 
 /// The supply-sensitivity knob: up to half a percent per volt either way.
-pub const SUPPLY: Knob = Knob::linear(-5000.0..=5000.0, " ppm/V", 0);
+pub const SUPPLY: Dial = Dial::new("bend.clock.ppm_per_v").decimals(0);
 
-/// The HD-lock knob: a capture window up to 1000 pixels, logarithmic, 0 free-running.
-pub const HD_LOCK: Knob = Knob::log(0.0..=1000.0, 1.0, " px").zero_reads("free-running");
+/// The HD-lock knob: a capture window in pixels, logarithmic, 0 free-running.
+pub const HD_LOCK: Dial = Dial::new("bend.clock.hd_lock_px").zero_reads("free-running");
+
+/// Every knob of the panel.
+pub const DIALS: [Dial; 5] = [OSCILLATOR, DRIFT, DRIFT_RATE, SUPPLY, HD_LOCK];
 
 /// The oscillator of a panel never set: the A520's 27 MHz pixel clock, where it changes nothing.
 pub const DEFAULT_OSC_MHZ: f64 = 27.0;
@@ -92,6 +95,7 @@ impl ReclockPanel {
     pub fn show(
         &mut self,
         ui: &mut Ui,
+        bench: &mut Bench<'_>,
         camera: &Camera,
         mode: Mode,
         timing: Option<&Timing>,
@@ -99,7 +103,8 @@ impl ReclockPanel {
         let mut edit = Edit::default();
         edit.record(&panels::bend_header(
             ui,
-            PanelId::Clock.title(),
+            bench,
+            Block::Reclock,
             &mut self.enabled,
             "Master clock",
             ["crystal", "replaced"],
@@ -118,7 +123,7 @@ impl ReclockPanel {
                     "Frequency of the oscillator that replaces the crystal of the timing generator and the AFE; the processor keeps its own, the camera's pixel clock shown dimmed",
                     &mut bend.osc_mhz,
                     nominal_hz / 1e6,
-                    &OSCILLATOR,
+                    &bench.knob(&OSCILLATOR),
                 );
                 panels::hint_row(ui, &ratio_readout(bend.osc_mhz, nominal_hz, timing));
                 panels::knob_row(
@@ -127,7 +132,7 @@ impl ReclockPanel {
                     "Drift",
                     "Peak slow wander of the oscillator, as an RC oscillator's warming in the hand; 0 is steady",
                     &mut bend.drift_ppm,
-                    &DRIFT,
+                    &bench.knob(&DRIFT),
                 );
                 panels::knob_row(
                     ui,
@@ -135,7 +140,7 @@ impl ReclockPanel {
                     "Drift rate",
                     "How fast the drift wanders; a steady oscillator draws the same tears in every frame, drift moves them",
                     &mut bend.drift_hz,
-                    &DRIFT_RATE,
+                    &bench.knob(&DRIFT_RATE),
                 );
                 panels::knob_row(
                     ui,
@@ -146,7 +151,7 @@ impl ReclockPanel {
                         camera.power.rail_v
                     ),
                     &mut bend.ppm_per_v,
-                    &SUPPLY,
+                    &bench.knob(&SUPPLY),
                 );
                 panels::knob_row(
                     ui,
@@ -154,7 +159,7 @@ impl ReclockPanel {
                     "HD lock",
                     "The processor's line-start capture window in pixels of the camera's clock: a sensor line start within it restarts the processor's line there; 0 is free-running",
                     &mut bend.hd_lock_px,
-                    &HD_LOCK,
+                    &bench.knob(&HD_LOCK),
                 );
             });
             let ratio = bend.osc_mhz * 1e6 / nominal_hz;

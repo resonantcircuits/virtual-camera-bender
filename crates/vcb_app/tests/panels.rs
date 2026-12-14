@@ -18,7 +18,7 @@ use vcb_app::panels::readout::{self, ReadoutPanel};
 use vcb_app::panels::reclock::ReclockPanel;
 use vcb_app::panels::sensor::{LeakPanel, SensorBendPanel};
 use vcb_app::panels::strip::Stage;
-use vcb_app::panels::{PanelId, Panels, Scale, sensor};
+use vcb_app::panels::{Bench, PanelId, Panels, Scale, sensor};
 use vcb_app::presets;
 use vcb_core::afe::{GainMod, Inject, Wave};
 use vcb_core::codec::Quality;
@@ -27,6 +27,7 @@ use vcb_core::preset::{
     ClockBend, Edge, FaultKind, IspOverride, LeakBend, MemoryBend, Mode, OpticsBend, RailBend,
     ReclockBend, ResetBend, Resolution, SensorBend, SerialBend,
 };
+use vcb_core::random::{Band, Ranges};
 use vcb_core::{Camera, Preset, Timing};
 
 fn root() -> &'static Path {
@@ -388,8 +389,10 @@ fn afe_panel_text(panel: &mut AfePanel) -> Vec<String> {
         }
     }
     let ctx = egui::Context::default();
+    let ranges = Ranges::new(&camera());
     let mut output = ctx.run_ui(RawInput::default(), |ui| {
-        panel.show(ui, None);
+        let mut bench = Bench::new(&ranges, Band::Broken, None);
+        panel.show(ui, &mut bench, None);
     });
     // No renderer takes the font atlas.
     output.textures_delta.clear();
@@ -432,7 +435,7 @@ fn the_gain_modulation_has_its_own_phase_skew_beside_the_injection_s() {
         gain_mod.is_some_and(|gain_mod| (gain_mod.phase_skew + 0.2).abs() < 1e-12),
         "the gain's skew is written on its own"
     );
-    let skew = &afe::SKEW;
+    let skew = afe::GAIN_SKEW.knob(&Ranges::new(&camera()));
     assert!(skew.range.contains(&-0.2) && skew.range.contains(&0.01));
 }
 
@@ -548,8 +551,9 @@ fn a_hand_written_colour_matrix_survives_the_processor_panel() {
 fn every_processor_knob_spans_its_camera_value() {
     let camera = camera();
     let width = f64::from(camera.sensor.native_width);
+    let ranges = Ranges::new(&camera);
     for field in Field::ALL {
-        let knob = field.knob(width);
+        let knob = field.dial_at(width).knob(&ranges);
         let shown = knob.scale.show(field.camera(&camera));
         assert!(
             knob.range.contains(&shown),
@@ -615,7 +619,7 @@ fn the_exposure_is_a_preset_override_that_survives_toml() {
         preset.sensor.is_none(),
         "resetting the exposure removes [sensor]"
     );
-    let knob = sensor::EXPOSURE;
+    let knob = sensor::EXPOSURE.knob(&Ranges::new(&camera));
     for exposure_s in [camera.still.exposure_s, camera.movie.exposure_s] {
         assert!(knob.range.contains(&knob.scale.show(exposure_s)));
     }

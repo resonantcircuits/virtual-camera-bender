@@ -25,35 +25,69 @@ use eframe::egui::Ui;
 use vcb_core::preset::OpticsBend;
 use vcb_core::{Camera, Preset, math};
 
-use crate::panels::{self, Edit, Knob, PanelId, Scale};
+use crate::panels::{self, Bench, Block, Dial, Edit, Scale};
 
 /// The filter knob: 0 to 100 % of the frame height slid off, from the top.
-pub const PULLED: Knob = Knob::linear(0.0..=100.0, " % of height", 0).scaled(Scale::Times(100.0));
+pub const PULLED: Dial = Dial::new("bend.optics.ir_cut_pulled_frac")
+    .shown(Scale::Times(100.0), " % of height")
+    .decimals(0);
 
-/// The overall infrared level knob: 0 to 4 times the visible level of a grey surface.
-pub const LEVEL: Knob = Knob::linear(0.0..=4.0, " ×", 2);
+/// The overall infrared level knob: times the visible level of a grey surface.
+pub const LEVEL: Dial = Dial::new("bend.optics.nir_scale").unit(" ×").decimals(2);
 
-/// The foliage knob: chlorophyll's infrared up to 8 times its visible green.
-pub const FOLIAGE: Knob = Knob::linear(0.0..=8.0, " ×", 2);
+/// The foliage knob: chlorophyll's infrared in multiples of its visible green.
+pub const FOLIAGE: Dial = Dial::new("bend.optics.foliage_nir").unit(" ×").decimals(2);
 
-/// The weight knobs: each channel's share of the infrared, 0 to 1.
-pub const WEIGHT: Knob = Knob::linear(0.0..=1.0, " ×", 2);
+/// The weight knobs: each channel's share of the infrared, red, green and blue.
+pub const WEIGHT: [Dial; 3] = [
+    Dial::new("bend.optics.nir_weights[0]")
+        .unit(" ×")
+        .decimals(2),
+    Dial::new("bend.optics.nir_weights[1]")
+        .unit(" ×")
+        .decimals(2),
+    Dial::new("bend.optics.nir_weights[2]")
+        .unit(" ×")
+        .decimals(2),
+];
 
-/// The lateral colour knob: −2 to 2 % of the half diagonal at the corner, red or blue against green.
+/// The lateral colour knobs, red and blue against green, in percent of the half diagonal at the corner.
 ///
 /// Lens tests grade above 0.15 % as severe; 2 % is a lens with an element missing. The
 /// unit reads "% at corner", short enough for the panel's column; the tooltip names
 /// the half diagonal.
-pub const LATERAL_CA: Knob =
-    Knob::linear(-2.0..=2.0, " % at corner", 2).scaled(Scale::Times(100.0));
+pub const LATERAL_CA: [Dial; 2] = [
+    Dial::new("bend.optics.lateral_ca_frac[0]")
+        .shown(Scale::Times(100.0), " % at corner")
+        .decimals(2),
+    Dial::new("bend.optics.lateral_ca_frac[1]")
+        .shown(Scale::Times(100.0), " % at corner")
+        .decimals(2),
+];
 
-/// The decentring knob across the frame: −100 to 100 % of the half width.
-pub const DECENTRE_X: Knob =
-    Knob::linear(-100.0..=100.0, " % of half width", 0).scaled(Scale::Times(100.0));
+/// The decentring knob across the frame: percent of the half width.
+pub const DECENTRE_X: Dial = Dial::new("bend.optics.decentre_frac[0]")
+    .shown(Scale::Times(100.0), " % of half width")
+    .decimals(0);
 
-/// The decentring knob down the frame: −100 to 100 % of the half height.
-pub const DECENTRE_Y: Knob =
-    Knob::linear(-100.0..=100.0, " % of half height", 0).scaled(Scale::Times(100.0));
+/// The decentring knob down the frame: percent of the half height.
+pub const DECENTRE_Y: Dial = Dial::new("bend.optics.decentre_frac[1]")
+    .shown(Scale::Times(100.0), " % of half height")
+    .decimals(0);
+
+/// Every knob of the panel's two blocks.
+pub const DIALS: [Dial; 10] = [
+    PULLED,
+    LEVEL,
+    FOLIAGE,
+    WEIGHT[0],
+    WEIGHT[1],
+    WEIGHT[2],
+    LATERAL_CA[0],
+    LATERAL_CA[1],
+    DECENTRE_X,
+    DECENTRE_Y,
+];
 
 /// The lateral colour rows: label, channel index (0 red, 1 blue) and tooltip.
 const LATERAL: [(&str, usize, &str); 2] = [
@@ -70,7 +104,7 @@ const LATERAL: [(&str, usize, &str); 2] = [
 ];
 
 /// The decentring rows: label, axis index (0 across, 1 down), knob and tooltip.
-const DECENTRE: [(&str, usize, &Knob, &str); 2] = [
+const DECENTRE: [(&str, usize, &Dial, &str); 2] = [
     (
         "Decentre x",
         0,
@@ -201,11 +235,12 @@ impl OpticsPanel {
     }
 
     /// Draws the panel for `camera`, whose lens sets the softness of the filter's edge and the lateral colour.
-    pub fn show(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+    pub fn show(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, camera: &Camera) -> Edit {
         let mut edit = Edit::default();
         edit.record(&panels::bend_header(
             ui,
-            PanelId::Optics.title(),
+            bench,
+            Block::Filter,
             &mut self.enabled,
             "IR-cut filter",
             ["seated", "pulled"],
@@ -223,7 +258,7 @@ impl OpticsPanel {
                     "Pulled",
                     "How far the hot mirror has slid off the sensor, from the top: 0 covers every row, 100 % none",
                     &mut bend.ir_cut_pulled_frac,
-                    &PULLED,
+                    &bench.knob(&PULLED),
                 );
                 panels::hint_row(
                     ui,
@@ -246,7 +281,7 @@ impl OpticsPanel {
                     "Level",
                     "Infrared radiance relative to visible for a scene of equal energy: a grey surface reflects this times the weights' sum of its visible level",
                     &mut bend.nir_scale,
-                    &LEVEL,
+                    &bench.knob(&LEVEL),
                 );
                 panels::knob_row(
                     ui,
@@ -254,7 +289,7 @@ impl OpticsPanel {
                     "Foliage",
                     "Infrared of chlorophyll relative to its visible green, the Wood effect, on the assumption that green means foliage: 0 treats foliage as any surface, 4 is a typical leaf",
                     &mut bend.foliage_nir,
-                    &FOLIAGE,
+                    &bench.knob(&FOLIAGE),
                 );
                 panels::hint_row(
                     ui,
@@ -267,7 +302,7 @@ impl OpticsPanel {
                         label,
                         hover,
                         &mut bend.nir_weights[channel],
-                        &WEIGHT,
+                        &bench.knob(&WEIGHT[channel]),
                     );
                 }
             });
@@ -280,16 +315,17 @@ impl OpticsPanel {
                 ),
             );
         });
-        edit |= self.show_lens(ui, camera);
+        edit |= self.show_lens(ui, bench, camera);
         edit
     }
 
     /// Draws the lens block: its switch, the lateral colour, the axis and the readout.
-    fn show_lens(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+    fn show_lens(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, camera: &Camera) -> Edit {
         let mut edit = Edit::default();
         edit.record(&panels::block_header(
             ui,
-            "Lens",
+            bench,
+            Block::Lens,
             &mut self.lens,
             "Lens",
             ["factory", "reassembled"],
@@ -299,7 +335,7 @@ impl OpticsPanel {
                 ui.multiply_opacity(panels::OFF_OPACITY);
             }
             let bend = &mut self.bend;
-            let own = camera.lens.lateral_ca_frac;
+            let own = LATERAL_CA.map(|dial| bench.default(&dial));
             panels::grid(ui, "optics-lens", |ui| {
                 for (label, channel, hover) in LATERAL {
                     let mut value = bend.lateral_ca_frac.unwrap_or(own)[channel];
@@ -311,20 +347,20 @@ impl OpticsPanel {
                         hover,
                         &mut value,
                         own[channel],
-                        &LATERAL_CA,
+                        &bench.knob(&LATERAL_CA[channel]),
                     );
                     if value.total_cmp(&before).is_ne() {
                         set_lateral(&mut bend.lateral_ca_frac, own, channel, value);
                     }
                 }
-                for (label, axis, knob, hover) in DECENTRE {
+                for (label, axis, dial, hover) in DECENTRE {
                     panels::knob_row(
                         ui,
                         &mut edit,
                         label,
                         hover,
                         &mut bend.decentre_frac[axis],
-                        knob,
+                        &bench.knob(dial),
                     );
                 }
             });

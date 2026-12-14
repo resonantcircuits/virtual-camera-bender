@@ -13,7 +13,7 @@ use vcb_app::panels::afe::{self, SerialPanel};
 use vcb_app::panels::memory::{self, MemoryPanel, PinGrid, PinSetting};
 use vcb_app::panels::sensor::{self, LeakPanel};
 use vcb_app::panels::strip::Stage;
-use vcb_app::panels::{PanelId, Panels};
+use vcb_app::panels::{Dial, Knob, PanelId, Panels};
 use vcb_app::presets;
 use vcb_app::render::{Job, Renderer};
 use vcb_core::math;
@@ -21,6 +21,7 @@ use vcb_core::preset::{
     AddressFault, DataFault, Edge, FaultKind, LeakBend, MemoryBend, RailBend, Resolution,
     SerialBend,
 };
+use vcb_core::random::Ranges;
 use vcb_core::{Camera, Preset, Reconfigured, Scene, Simulator};
 
 /// The A520's bendable address pins, `a0` to `a11`.
@@ -32,6 +33,11 @@ fn root() -> &'static Path {
 
 fn camera() -> Camera {
     presets::load_camera(&root().join("cameras"), "a520").expect("the A520 camera file")
+}
+
+/// The knob `dial` makes from the A520's range table.
+fn knob_of(dial: &Dial) -> Knob {
+    dial.knob(&Ranges::new(&camera()))
 }
 
 /// The A520's data pins, `d0` to `d15`.
@@ -674,8 +680,12 @@ fn the_retention_readout_follows_the_log_normal_law() {
         "Median retention 177 ms against the 64 ms refresh: 2.11 % of the cells leak before it comes, in 19.2 % of the samples."
     );
 
-    let knob = &memory::TEMPERATURE;
-    assert_eq!(knob, &sensor::TEMPERATURE, "the sensor bend's knob");
+    let knob = &knob_of(&memory::TEMPERATURE);
+    assert_eq!(
+        knob.range,
+        knob_of(&sensor::TEMPERATURE).range,
+        "the sensor bend's range"
+    );
     for temperature_c in [m.reference_temp_c, 110.0, 120.0] {
         assert!(knob.range.contains(&temperature_c));
     }
@@ -718,7 +728,7 @@ fn the_serial_readout_counts_the_bits_and_the_corrupted_writes() {
         "224 bits a frame in 7 writes of 8 + 24; none is corrupted."
     );
 
-    let knob = &afe::BIT_ERROR;
+    let knob = &knob_of(&afe::BIT_ERROR);
     assert_eq!(knob.format(knob.scale.show(0.001)), "1.00 per 1000 bits");
     assert!(close(knob.scale.store(*knob.range.start()), 1e-5));
     assert!(close(knob.scale.store(*knob.range.end()), 1.0));
@@ -779,15 +789,23 @@ fn the_leak_readout_and_knobs_follow_the_edge() {
         );
         assert_eq!(sensor::opposite(sensor::opposite(edge)), edge);
     }
-    assert!(sensor::spread_knob(Edge::Left).unit.contains("width"));
-    assert!(sensor::spread_knob(Edge::Bottom).unit.contains("height"));
-    assert_eq!(sensor::RADIANCE.format(0.5), "0.500 × white");
+    assert!(
+        knob_of(sensor::spread_dial(Edge::Left))
+            .unit
+            .contains("width")
+    );
+    assert!(
+        knob_of(sensor::spread_dial(Edge::Bottom))
+            .unit
+            .contains("height")
+    );
+    assert_eq!(knob_of(&sensor::RADIANCE).format(0.5), "0.500 × white");
     assert_eq!(
-        sensor::SPREAD_WIDTH.format(sensor::SPREAD_WIDTH.scale.show(0.3)),
+        knob_of(&sensor::SPREAD_WIDTH).format(sensor::SPREAD_WIDTH.scale.show(0.3)),
         "30.0 % of width"
     );
-    assert_eq!(sensor::COLOUR.format(1.0), "1.00 × white");
-    assert_eq!(sensor::NIR.format(1.0), "1.00 × daylight");
+    assert_eq!(knob_of(&sensor::COLOUR[0]).format(1.0), "1.00 × white");
+    assert_eq!(knob_of(&sensor::NIR).format(1.0), "1.00 × daylight");
 }
 
 #[test]
@@ -796,15 +814,15 @@ fn the_knobs_span_the_defaults_and_the_core_accepts_their_ends() {
     let leak = LeakBend::default();
     let serial = SerialBend::default();
     for (name, knob, value) in [
-        ("radiance", &sensor::RADIANCE, leak.radiance),
-        ("spread", &sensor::SPREAD_WIDTH, leak.spread_frac),
-        ("spread", &sensor::SPREAD_HEIGHT, leak.spread_frac),
-        ("red", &sensor::COLOUR, leak.colour[0]),
-        ("near infrared", &sensor::NIR, leak.nir),
-        ("bit error", &afe::BIT_ERROR, serial.bit_error),
+        ("radiance", knob_of(&sensor::RADIANCE), leak.radiance),
+        ("spread", knob_of(&sensor::SPREAD_WIDTH), leak.spread_frac),
+        ("spread", knob_of(&sensor::SPREAD_HEIGHT), leak.spread_frac),
+        ("red", knob_of(&sensor::COLOUR[0]), leak.colour[0]),
+        ("near infrared", knob_of(&sensor::NIR), leak.nir),
+        ("bit error", knob_of(&afe::BIT_ERROR), serial.bit_error),
         (
             "SDRAM temperature",
-            &memory::TEMPERATURE,
+            knob_of(&memory::TEMPERATURE),
             camera.memory.reference_temp_c,
         ),
     ] {
@@ -821,21 +839,21 @@ fn the_knobs_span_the_defaults_and_the_core_accepts_their_ends() {
     let ends = [
         (
             Edge::Left,
-            *sensor::RADIANCE.range.start(),
-            *sensor::SPREAD_WIDTH.range.start(),
-            *sensor::COLOUR.range.start(),
-            *sensor::NIR.range.start(),
-            *afe::BIT_ERROR.range.start(),
-            *memory::TEMPERATURE.range.start(),
+            *knob_of(&sensor::RADIANCE).range.start(),
+            *knob_of(&sensor::SPREAD_WIDTH).range.start(),
+            *knob_of(&sensor::COLOUR[0]).range.start(),
+            *knob_of(&sensor::NIR).range.start(),
+            *knob_of(&afe::BIT_ERROR).range.start(),
+            *knob_of(&memory::TEMPERATURE).range.start(),
         ),
         (
             Edge::Bottom,
-            *sensor::RADIANCE.range.end(),
-            *sensor::SPREAD_HEIGHT.range.end(),
-            *sensor::COLOUR.range.end(),
-            *sensor::NIR.range.end(),
-            *afe::BIT_ERROR.range.end(),
-            *memory::TEMPERATURE.range.end(),
+            *knob_of(&sensor::RADIANCE).range.end(),
+            *knob_of(&sensor::SPREAD_HEIGHT).range.end(),
+            *knob_of(&sensor::COLOUR[0]).range.end(),
+            *knob_of(&sensor::NIR).range.end(),
+            *knob_of(&afe::BIT_ERROR).range.end(),
+            *knob_of(&memory::TEMPERATURE).range.end(),
         ),
     ];
     for (edge, radiance, spread, colour, nir, bit_error, temperature_c) in ends {
@@ -853,7 +871,7 @@ fn the_knobs_span_the_defaults_and_the_core_accepts_their_ends() {
                     edge,
                     radiance: sensor::RADIANCE.scale.store(radiance),
                     spread_frac: sensor::SPREAD_WIDTH.scale.store(spread),
-                    colour: [sensor::COLOUR.scale.store(colour); 3],
+                    colour: [sensor::COLOUR[0].scale.store(colour); 3],
                     nir: sensor::NIR.scale.store(nir),
                 },
             },

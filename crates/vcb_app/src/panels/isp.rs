@@ -25,7 +25,7 @@ use vcb_core::preset::{IspOverride, Mode};
 use vcb_core::sensor::Cfa;
 use vcb_core::{Camera, Preset};
 
-use crate::panels::{self, Edit, Knob, PanelId, Scale};
+use crate::panels::{self, Bench, Block, Dial, Edit, Scale};
 
 /// A numeric processor setting the panel can override.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -130,25 +130,48 @@ impl Field {
         }
     }
 
-    /// The knob of the field; `width` is the full render's width in pixels, for radii.
+    /// The field's knob; a blur radius is shown in pixels of a frame one pixel wide.
+    ///
+    /// The range table holds a radius as a fraction of the frame's width;
+    /// [`Field::dial_at`] shows it in pixels of the full render.
     #[must_use]
-    pub fn knob(self, width: f64) -> Knob {
-        let pixels = Scale::Times(width.max(1.0));
+    pub const fn dial(self) -> Dial {
         match self {
-            Self::WbRedGain | Self::WbBlueGain => Knob::log(0.25..=8.0, 0.25, " ×").decimals(2),
-            Self::WbTau | Self::AeTau => Knob::log(0.01..=10.0, 0.01, " s"),
-            Self::ToneContrast => Knob::log(0.25..=4.0, 0.25, " ×").decimals(2),
-            Self::ToneToe => Knob::linear(0.0..=20.0, " % of white", 1).scaled(Scale::Times(100.0)),
-            Self::ToneShoulder => {
-                Knob::linear(0.0..=100.0, " % of range", 0).scaled(Scale::Times(100.0))
-            }
-            Self::ChromaNr => Knob::linear(0.0..=20.0, " px", 1).scaled(pixels),
-            Self::LumaNr | Self::SharpenRadius => Knob::linear(0.0..=10.0, " px", 2).scaled(pixels),
-            Self::SharpenGain => Knob::linear(0.0..=4.0, " ×", 2),
-            Self::AeTarget => {
-                Knob::linear(1.0..=100.0, " % of white", 0).scaled(Scale::Times(100.0))
-            }
+            Self::WbRedGain => Dial::new("isp.wb_r_gain").decimals(2),
+            Self::WbBlueGain => Dial::new("isp.wb_b_gain").decimals(2),
+            Self::WbTau => Dial::new("isp.wb_tau_s"),
+            Self::ToneContrast => Dial::new("isp.tone_contrast").decimals(2),
+            Self::ToneToe => Dial::new("isp.tone_toe")
+                .shown(Scale::Times(100.0), " % of white")
+                .decimals(1),
+            Self::ToneShoulder => Dial::new("isp.tone_shoulder")
+                .shown(Scale::Times(100.0), " % of range")
+                .decimals(0),
+            Self::ChromaNr => Dial::new("isp.chroma_nr_frac")
+                .shown(Scale::Times(1.0), " px")
+                .decimals(1),
+            Self::LumaNr => Dial::new("isp.luma_nr_frac")
+                .shown(Scale::Times(1.0), " px")
+                .decimals(2),
+            Self::SharpenRadius => Dial::new("isp.sharpen_radius_frac")
+                .shown(Scale::Times(1.0), " px")
+                .decimals(2),
+            Self::SharpenGain => Dial::new("isp.sharpen_gain").decimals(2),
+            Self::AeTarget => Dial::new("isp.ae_target")
+                .shown(Scale::Times(100.0), " % of white")
+                .decimals(0),
+            Self::AeTau => Dial::new("isp.ae_tau_s"),
         }
+    }
+
+    /// The field's knob when the full render is `width` pixels wide: a radius in its pixels.
+    #[must_use]
+    pub fn dial_at(self, width: f64) -> Dial {
+        let mut dial = self.dial();
+        if matches!(self, Self::ChromaNr | Self::LumaNr | Self::SharpenRadius) {
+            dial.scale = Scale::Times(width.max(1.0));
+        }
+        dial
     }
 }
 
@@ -263,20 +286,22 @@ const AE_MODES: [(AeMode, &str); 3] = [
     (AeMode::Servo, "Servo"),
 ];
 
-/// Draws the processor panel; `width` is the full render's width, `scroll` a panel to reveal.
+/// Draws the processor panel; `width` is the full render's width, `jpeg` scrolls to the encoder.
 pub fn show(
     ui: &mut Ui,
+    bench: &mut Bench<'_>,
     preset: &mut Preset,
     camera: &Camera,
     width: f64,
-    scroll: Option<PanelId>,
+    jpeg: bool,
 ) -> Edit {
-    panels::header(ui, "Processor", None);
+    panels::tools_header(ui, bench, Block::Processor);
     let mode = preset.readout.mode;
     let quality = preset.readout.jpeg;
     let mut rows = Rows {
         isp: &mut preset.isp,
         camera,
+        bench,
         width,
         edit: Edit::default(),
     };
@@ -356,15 +381,15 @@ pub fn show(
         );
     }
 
-    if scroll == Some(PanelId::Jpeg) {
+    if jpeg {
         ui.scroll_to_cursor(Some(eframe::egui::Align::TOP));
     }
-    jpeg(ui, camera, mode, quality);
+    encoder(ui, camera, mode, quality);
     rows.edit
 }
 
 /// The mosaic phase's row and the hint naming what the processor makes of the sensor.
-fn mosaic(ui: &mut Ui, rows: &mut Rows<'_>) {
+fn mosaic(ui: &mut Ui, rows: &mut Rows<'_, '_>) {
     panels::section(ui, "Mosaic");
     panels::grid(ui, "isp-mosaic", |ui| {
         let mut phase = rows.isp.as_ref().and_then(|isp| isp.cfa_phase);
@@ -416,7 +441,7 @@ pub fn quality_name(quality: Quality) -> &'static str {
 }
 
 /// The JPEG encoder's settings, read-only: the quality in effect, `set` the preset's, and the chroma.
-fn jpeg(ui: &mut Ui, camera: &Camera, mode: Mode, set: Option<Quality>) {
+fn encoder(ui: &mut Ui, camera: &Camera, mode: Mode, set: Option<Quality>) {
     panels::section(ui, "JPEG encoder");
     panels::grid(ui, "isp-jpeg", |ui| {
         let quality = match set {
@@ -450,28 +475,30 @@ fn jpeg(ui: &mut Ui, camera: &Camera, mode: Mode, set: Option<Quality>) {
     });
 }
 
-/// What the processor panel's rows share: the overrides, the camera and the render width.
-struct Rows<'a> {
+/// What the processor panel's rows share: the overrides, the camera, the bench and the render width.
+struct Rows<'a, 'b> {
     isp: &'a mut Option<IspOverride>,
     camera: &'a Camera,
+    bench: &'a mut Bench<'b>,
     width: f64,
     edit: Edit,
 }
 
-impl Rows<'_> {
+impl Rows<'_, '_> {
     /// A grid row overriding `field`, through the camera's value while untouched.
     fn field(&mut self, ui: &mut Ui, field: Field, label: &str) {
         let (shown, touched) = value(self.isp.as_ref(), self.camera, field);
         let mut slot = touched.then_some(shown);
         let before = slot;
+        let dial = field.dial_at(self.width);
         panels::override_row(
             ui,
             &mut self.edit,
             label,
             hover(field),
             &mut slot,
-            field.camera(self.camera),
-            &field.knob(self.width),
+            self.bench.default(&dial),
+            &self.bench.knob(&dial),
         );
         if slot != before {
             match slot {

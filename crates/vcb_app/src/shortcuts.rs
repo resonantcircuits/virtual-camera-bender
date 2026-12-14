@@ -1,9 +1,10 @@
 //! Keyboard shortcuts: which keys trigger which actions.
 //!
 //! Command shortcuts use the platform's command key (⌘ on macOS, Ctrl elsewhere) and
-//! work everywhere. Single keys (F, 1, R, P, G, the arrows) act only while no text field
-//! has the keyboard and no control holds the focus, so typing a value or nudging a
-//! focused slider never steps the video. The space bar is held, not pressed: while it
+//! work everywhere but back and forward (⌘Z, ⌘⇧Z). Those two and the single keys (F,
+//! 1, R, N, P, G, the arrows) act only while no text field has the keyboard and no
+//! control holds the focus, so typing a value or nudging a focused slider never steps
+//! the video, and a text field keeps its own undo. The space bar is held, not pressed: while it
 //! is down the viewport shows the original ([`holding_original`]).
 
 use eframe::egui::{self, Key, Modifiers};
@@ -33,6 +34,12 @@ pub enum Action {
     Play,
     /// Open or close the preset gallery.
     Gallery,
+    /// Roll a new camera at the Randomize bar's band.
+    NewCamera,
+    /// Return to the preset before the last roll, reset or preset change.
+    Back,
+    /// Return to the preset "Back" left.
+    Forward,
 }
 
 /// Whether a shortcut needs the keyboard to be free of text fields and focused controls.
@@ -45,7 +52,10 @@ enum Scope {
 }
 
 /// Every shortcut, the more specific before the less: ⌘⇧S before ⌘S.
-const SHORTCUTS: [(Action, Modifiers, Key, Scope); 11] = [
+///
+/// Back and forward are ⌘Z and ⌘⇧Z, but only while no text field has the keyboard,
+/// where the field's own undo takes them.
+const SHORTCUTS: [(Action, Modifiers, Key, Scope); 14] = [
     (Action::Open, Modifiers::COMMAND, Key::O, Scope::Always),
     (
         Action::SavePresetAs,
@@ -82,6 +92,14 @@ const SHORTCUTS: [(Action, Modifiers, Key, Scope); 11] = [
     ),
     (Action::Play, Modifiers::NONE, Key::P, Scope::Free),
     (Action::Gallery, Modifiers::NONE, Key::G, Scope::Free),
+    (Action::NewCamera, Modifiers::NONE, Key::N, Scope::Free),
+    (
+        Action::Forward,
+        Modifiers::COMMAND.plus(Modifiers::SHIFT),
+        Key::Z,
+        Scope::Free,
+    ),
+    (Action::Back, Modifiers::COMMAND, Key::Z, Scope::Free),
 ];
 
 impl Action {
@@ -100,6 +118,9 @@ impl Action {
             Self::NextFrame => "→",
             Self::Play => "P",
             Self::Gallery => "G",
+            Self::NewCamera => "N",
+            Self::Back => "Cmd+Z",
+            Self::Forward => "Shift+Cmd+Z",
         }
     }
 }

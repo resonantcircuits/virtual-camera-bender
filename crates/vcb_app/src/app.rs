@@ -1,8 +1,9 @@
 //! The application state and the window layout.
 //!
-//! The window has a top bar (files, presets, camera, view), the viewport in the
-//! centre, the inspector on the right with the signal-path strip above the panels, a
-//! transport bar for videos and a status line at the bottom. [`App`] owns the source,
+//! The window has a top bar (files, presets, camera, view), the Randomize bar under
+//! it, the viewport in the centre, the inspector on the right with the signal-path
+//! strip above the panels, a transport bar for videos and a status line at the
+//! bottom. [`App`] owns the source,
 //! the camera, the preset under edit and the frame on screen, and turns every change
 //! of the preset into render jobs: a preview at once, and the full render when the
 //! drag ends or the preset has been still for [`SETTLE`]. For a video it also owns the
@@ -11,6 +12,12 @@
 //! (G) covers the viewport while it is open; the app feeds its thumbnail requests to
 //! the render worker, behind the renders, and applies the preset picked in it as the
 //! preset picker does.
+//!
+//! Rolls come from the Randomize bar (a new camera, a family, the band, the seed) and
+//! from the dice of the blocks; [`crate::roll`] makes the preset, which the app applies
+//! as it applies a picked one, keeping the preset it replaces for Back. Presets picked,
+//! loaded and reset go through the same history. [`App::command`] asks for the same
+//! things from outside the window, for the offscreen screenshots and the tests.
 //!
 //! Replies from the worker threads are taken in by `App::logic`, which eframe runs
 //! before every ui pass and also while the window is hidden and no ui pass runs, so a
@@ -25,14 +32,16 @@ use eframe::egui::{
     self, Align, Align2, CentralPanel, ComboBox, CornerRadius, Layout, Margin, Panel, ProgressBar,
     RichText, ScrollArea, Slider, Ui, Vec2, ViewportCommand,
 };
+use vcb_core::random::{Band, Family, Ranges};
 use vcb_core::{Camera, Frame, Preset, Timing};
 
 use crate::export::{self, Choice, Dialog, Export, Outcome};
 use crate::gallery::{Gallery, Pick};
 use crate::io::{self, Source, Task};
-use crate::panels::{self, Edit, PanelId, Panels};
+use crate::panels::{self, Ask, Bench, Block, Drawn, Edit, PanelId, Panels, Target};
 use crate::presets::{self, Current, Entry};
-use crate::render::{self, Answer, Generations, Job, Renderer, Reply, Request, Worker};
+use crate::render::{self, Answer, Generations, Job, Renderer, Reply, Request as Render, Worker};
+use crate::roll::{self, History, Last, Request, Scope, Step};
 use crate::shortcuts::{self, Action};
 use crate::theme;
 use crate::video::{self, Clip, Decoded, FrameCache, Next, PlayStream, VideoFrame};
@@ -40,6 +49,9 @@ use crate::viewport::{self, Picture, Texture, View};
 
 /// How long the preset must stay unchanged, outside a drag, before the full render.
 pub const SETTLE: Duration = Duration::from_millis(150);
+
+/// Width the toolbar keeps for its view buttons, Fit and 1:1, on the right, in points.
+const VIEW_BUTTONS: f32 = theme::GRID * 12.0;
 
 /// Width of the inspector when the window opens, in points.
 const INSPECTOR_WIDTH: f32 = 408.0;
@@ -148,6 +160,18 @@ pub struct App {
     presets: Vec<Entry>,
     gallery: Gallery,
     camera: Option<Arc<Camera>>,
+    /// The camera's range table, which every knob and every roll reads.
+    ranges: Option<Arc<Ranges>>,
+    /// The severity band of the next roll.
+    band: Band,
+    /// The knobs the panels drew in the last pass, with their table keys.
+    knobs: Vec<Drawn>,
+    /// The presets before the last rolls, resets and preset changes.
+    history: History,
+    /// The last roll, to repeat it with another seed.
+    last_roll: Option<Last>,
+    /// The seed the Randomize bar shows: the last roll's, or one typed in.
+    roll_seed: u64,
     preset: Preset,
     current: Current,
     panels: Panels,
@@ -156,7 +180,7 @@ pub struct App {
     video: Option<Video>,
     shown: Option<Shown>,
     texture: Option<Texture>,
-    worker: Option<Worker<Request, Answer>>,
+    worker: Option<Worker<Render, Answer>>,
     generations: Generations,
     latest_full: bool,
     settle: Option<Instant>,
@@ -170,7 +194,7 @@ pub struct App {
     writing: Option<Task<PathBuf>>,
     dialog: Option<Dialog>,
     exporting: Option<Export>,
-    scroll_to: Option<PanelId>,
+    scroll_to: Option<Target>,
     view: View,
     view_rect: egui::Rect,
     message: Message,
@@ -181,6 +205,31 @@ pub struct App {
     dragging: bool,
     /// When a render last reported that rewiring returned the bus bend to power-on.
     circuit_reset: Option<Instant>,
+}
+
+/// Something asked of the app from outside its window, as a person would ask it there.
+///
+/// For scripted runs: the offscreen screenshots ([`crate::offscreen`]) and the tests.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    /// Applies the preset file as the preset picker applies a shipped preset.
+    Preset(PathBuf),
+    /// Scrolls the inspector to a panel or a block.
+    Reveal(Target),
+    /// Opens the gallery, or closes it.
+    Gallery,
+    /// Sets the severity band of the next rolls.
+    Band(Band),
+    /// Rolls with a fresh seed, as the Randomize bar and the dice do.
+    Roll(Scope),
+    /// Repeats the last roll with a seed, as the bar's seed field does.
+    Reroll(u64),
+    /// Switches a block off and returns it to its fresh values, as its reset does.
+    Reset(Block),
+    /// Returns to the preset before the last roll, reset or preset change.
+    Back,
+    /// Returns to the preset "Back" left.
+    Forward,
 }
 
 /// What the app starts with: the first file, the camera and preset folders, the screenshot switch.
@@ -234,8 +283,8 @@ impl App {
         let mut renderer = Renderer::default();
         let worker = Worker::spawn_lanes(
             "vcb-render",
-            Request::lane,
-            move |request: Request| renderer.answer(&request),
+            Render::lane,
+            move |request: Render| renderer.answer(&request),
             move || waker.request_repaint(),
         );
         let mut app = Self {
@@ -244,6 +293,12 @@ impl App {
             gallery: Gallery::default(),
             presets_dir,
             camera: None,
+            ranges: None,
+            band: Band::default(),
+            knobs: Vec::new(),
+            history: History::default(),
+            last_roll: None,
+            roll_seed: 1,
             preset: Preset::new(""),
             current: Current::unsaved("untitled", &Preset::new("")),
             panels: Panels::default(),
@@ -312,13 +367,25 @@ impl App {
             Ok(camera) => {
                 let mut preset = Preset::new(name);
                 preset.seed = 1;
-                self.camera = Some(Arc::new(camera));
+                self.set_camera(camera);
                 self.current = Current::unsaved("untitled", &preset);
                 self.panels = Panels::from_preset(&preset);
                 self.preset = preset;
             }
             Err(error) => self.message = Message::error(format!("{error:#}")),
         }
+    }
+
+    /// Makes `camera` the one in use, with its range table.
+    fn set_camera(&mut self, camera: Camera) {
+        self.ranges = Some(Arc::new(Ranges::new(&camera)));
+        self.camera = Some(Arc::new(camera));
+    }
+
+    /// The knobs the panels drew in the last pass, each with the key of its field in the range table.
+    #[must_use]
+    pub fn knobs(&self) -> &[Drawn] {
+        &self.knobs
     }
 
     /// Starts opening `path` in the background.
@@ -564,7 +631,7 @@ impl App {
             preview,
             power_cycle: self.power_cycle,
         };
-        if !worker.submit(Request::Render(job)) {
+        if !worker.submit(Render::Render(job)) {
             self.message = Message::error("the renderer stopped; restart the app");
         }
         self.latest_full = !preview;
@@ -591,6 +658,68 @@ impl App {
     #[must_use]
     pub fn shows_full_render(&self) -> bool {
         self.full_on_screen().is_some()
+    }
+
+    /// Carries out `command` as the window's controls would.
+    pub fn command(&mut self, ctx: &egui::Context, command: Command) {
+        let before = self.preset.clone();
+        match command {
+            Command::Preset(path) => {
+                let entry = Entry {
+                    name: stem(&path),
+                    path,
+                };
+                self.pick_shipped_preset(&entry);
+            }
+            Command::Reveal(target) => {
+                self.scroll_to = Some(target);
+                ctx.request_repaint();
+            }
+            Command::Gallery => self.toggle_gallery(ctx),
+            Command::Band(band) => self.band = band,
+            Command::Roll(scope) => self.roll(scope),
+            Command::Reroll(seed) => self.reroll(seed),
+            Command::Reset(block) => self.reset_block(block),
+            Command::Back => self.back(),
+            Command::Forward => self.forward(),
+        }
+        if self.preset != before {
+            self.refresh_timing();
+            self.request(true);
+        }
+    }
+
+    /// Whether an image or a video is in front of the lens.
+    #[must_use]
+    pub fn has_source(&self) -> bool {
+        self.loaded.is_some()
+    }
+
+    /// What the app still waits for before the window shows its finished state, if anything.
+    ///
+    /// A file being opened or written, a video frame being decoded, a render in flight
+    /// or not yet asked for, the gallery's thumbnails; `None` once the full render of
+    /// the current preset is on screen and the gallery, if open, is complete. Without an
+    /// image or a camera nothing renders, and nothing is awaited.
+    #[must_use]
+    pub fn awaiting(&self) -> Option<&'static str> {
+        if self.opening.is_some() {
+            return Some("the file to open");
+        }
+        if self.writing.is_some() {
+            return Some("the export to be written");
+        }
+        if self.waiting.is_some() {
+            return Some("the video frame to be decoded");
+        }
+        if self.gallery.is_open() && self.gallery.is_busy() {
+            return Some("the gallery's thumbnails");
+        }
+        let renders = self.loaded.is_some() && self.camera.is_some() && self.render_error.is_none();
+        if renders && !self.shows_full_render() {
+            return Some("the full render");
+        }
+        None
     }
 
     /// The frame on screen if it is the full render of the current preset.
@@ -656,7 +785,7 @@ impl App {
     fn select_camera(&mut self, name: &str) {
         match presets::load_camera(&self.camera_dir, name) {
             Ok(camera) => {
-                self.camera = Some(Arc::new(camera));
+                self.set_camera(camera);
                 name.clone_into(&mut self.preset.camera);
             }
             Err(error) => self.message = Message::error(format!("{error:#}")),
@@ -671,17 +800,140 @@ impl App {
             .is_some_and(|camera| camera.info.name == preset.camera);
         if !same_camera {
             match presets::load_camera(&self.camera_dir, &preset.camera) {
-                Ok(camera) => self.camera = Some(Arc::new(camera)),
+                Ok(camera) => self.set_camera(camera),
                 Err(error) => {
                     self.message = Message::error(format!("{error:#}"));
                     return;
                 }
             }
         }
+        if preset != self.preset {
+            self.history.push(self.snapshot());
+        }
         self.panels.load(&preset);
         self.preset = preset;
         self.current = current;
         self.message = Message::default();
+    }
+
+    /// The preset under edit with its name and saved state, as a step of the history.
+    fn snapshot(&self) -> Step {
+        Step {
+            preset: self.preset.clone(),
+            current: self.current.clone(),
+        }
+    }
+
+    /// Makes `step` the preset under edit, without recording a step of the history.
+    fn restore(&mut self, step: Step) {
+        let Step { preset, current } = step;
+        self.panels.load(&preset);
+        self.preset = preset;
+        self.current = current;
+    }
+
+    /// Rolls `scope` at the current band with a fresh seed, from the preset under edit.
+    pub fn roll(&mut self, scope: Scope) {
+        let previous = self.last_roll.as_ref().map_or(0, |last| last.request.seed);
+        let request = Request {
+            scope,
+            band: self.band,
+            seed: roll::fresh_seed(previous),
+        };
+        self.roll_from(request, self.snapshot());
+    }
+
+    /// Repeats the last roll with `seed` from the preset it started from; without one, rolls a new camera.
+    pub fn reroll(&mut self, seed: u64) {
+        if let Some(Last { request, from }) = self.last_roll.clone() {
+            self.roll_from(request.with_seed(seed), from);
+        } else {
+            let request = Request {
+                scope: Scope::Camera,
+                band: self.band,
+                seed,
+            };
+            self.roll_from(request, self.snapshot());
+        }
+    }
+
+    /// Rolls as `request` asks from `from` and makes the result the preset under edit.
+    ///
+    /// The preset it replaces goes into the history. A new camera is named after its
+    /// roll and counts as unsaved; a family's or a block's roll keeps `from`'s name.
+    fn roll_from(&mut self, request: Request, from: Step) {
+        let Some(camera) = self.camera.clone() else {
+            return;
+        };
+        let rolled = roll::roll(&from.preset, &camera, &request);
+        let current = match request.scope {
+            Scope::Camera => Current::rolled(roll::stem(&rolled, request.seed)),
+            Scope::Family(_) | Scope::Block(_) => from.current.clone(),
+        };
+        self.history.push(self.snapshot());
+        self.restore(Step {
+            preset: rolled,
+            current,
+        });
+        self.roll_seed = request.seed;
+        self.message = Message::info(request.summary());
+        self.last_roll = Some(Last { request, from });
+    }
+
+    /// Switches `block` off and returns it to the panel's fresh values.
+    fn reset_block(&mut self, block: Block) {
+        let mut preset = self.preset.clone();
+        self.panels.reset(block, &mut preset);
+        if preset != self.preset {
+            self.history.push(self.snapshot());
+            self.preset = preset;
+        }
+    }
+
+    /// Returns to the preset before the last roll, reset or preset change.
+    pub fn back(&mut self) {
+        if let Some(step) = self.history.back(self.snapshot()) {
+            self.restore(step);
+            self.message = Message::info("Back to the preset before");
+        }
+    }
+
+    /// Returns to the preset "Back" left.
+    pub fn forward(&mut self) {
+        if let Some(step) = self.history.forward(self.snapshot()) {
+            self.restore(step);
+            self.message = Message::info("Forward to the preset after");
+        }
+    }
+
+    /// The preset under edit.
+    #[must_use]
+    pub fn preset(&self) -> &Preset {
+        &self.preset
+    }
+
+    /// The preset's name, file and saved state.
+    #[must_use]
+    pub fn current(&self) -> &Current {
+        &self.current
+    }
+
+    /// The severity band of the next roll.
+    #[must_use]
+    pub fn band(&self) -> Band {
+        self.band
+    }
+
+    /// The last roll, if any: its request and the preset it started from.
+    #[must_use]
+    pub fn last_roll(&self) -> Option<&Last> {
+        self.last_roll.as_ref()
+    }
+
+    /// The presets "Back" and "Forward" return to.
+    #[must_use]
+    pub fn history(&self) -> &History {
+        &self.history
     }
 
     fn load_preset_file(&mut self, path: PathBuf) {
@@ -691,7 +943,7 @@ impl App {
                 let current = Current {
                     path: Some(path),
                     name,
-                    saved: preset.clone(),
+                    saved: Some(preset.clone()),
                 };
                 self.adopt(preset, current);
             }
@@ -768,7 +1020,7 @@ impl App {
             return;
         };
         while let Some(job) = self.gallery.next_request(camera, &loaded.source.scene) {
-            if !worker.submit(Request::Thumbnail(job)) {
+            if !worker.submit(Render::Thumbnail(job)) {
                 self.message = Message::error("the renderer stopped; restart the app");
                 return;
             }
@@ -789,7 +1041,7 @@ impl App {
                 self.current = Current {
                     name: stem(&path),
                     path: Some(path),
-                    saved: self.preset.clone(),
+                    saved: Some(self.preset.clone()),
                 };
                 self.rediscover_presets();
             }
@@ -929,7 +1181,7 @@ impl App {
                     preview: true,
                     power_cycle: self.power_cycle,
                 };
-                if worker.submit(Request::Render(job)) {
+                if worker.submit(Render::Render(job)) {
                     play.in_flight = Some((generation, index));
                     self.latest_full = false;
                     None
@@ -1050,6 +1302,9 @@ impl App {
             Action::NextFrame => self.step(1),
             Action::Play => self.toggle_play(ctx),
             Action::Gallery => self.toggle_gallery(ctx),
+            Action::NewCamera => self.roll(Scope::Camera),
+            Action::Back => self.back(),
+            Action::Forward => self.forward(),
         }
     }
 
@@ -1206,25 +1461,41 @@ impl App {
         }
 
         ui.label(RichText::new("Preset").color(theme::TEXT_WEAK));
-        let edited = if self.current.is_edited(&self.preset) {
-            " (edited)"
-        } else {
-            ""
-        };
+        let state = self.current.state(&self.preset);
         let mut preset_choice = None;
-        ComboBox::from_id_salt("preset")
-            .selected_text(format!("{}{edited}", self.current.name))
-            .width(theme::GRID * 18.0)
-            .show_ui(ui, |ui| {
-                for entry in &self.presets {
-                    if ui
-                        .selectable_label(entry.name == self.current.name, entry.name.as_str())
-                        .clicked()
-                    {
-                        preset_choice = Some(entry.clone());
-                    }
-                }
-            });
+        let shown = format!("{}{state}", self.current.name);
+        // A rolled camera's name is long: the picker keeps its width and cuts the name.
+        let width = theme::GRID * 18.0;
+        let height = ui.spacing().interact_size.y;
+        let presets = &self.presets;
+        let current = &self.current.name;
+        let picker = ui
+            .allocate_ui_with_layout(
+                egui::vec2(width, height),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ComboBox::from_id_salt("preset")
+                        .selected_text(shown.as_str())
+                        .width(width)
+                        .truncate()
+                        .show_ui(ui, |ui| {
+                            for entry in presets {
+                                if ui
+                                    .selectable_label(entry.name == *current, entry.name.as_str())
+                                    .clicked()
+                                {
+                                    preset_choice = Some(entry.clone());
+                                }
+                            }
+                        })
+                },
+            )
+            .inner;
+        let mut hover = shown.clone();
+        if let Some(description) = &self.preset.description {
+            hover = format!("{hover}\n{description}");
+        }
+        picker.response.on_hover_text(hover);
         if let Some(entry) = preset_choice {
             self.pick_shipped_preset(&entry);
         }
@@ -1239,6 +1510,109 @@ impl App {
             let ctx = ui.ctx().clone();
             self.toggle_gallery(&ctx);
         }
+        if let Some(description) = &self.preset.description {
+            // The rest of the row, less the view buttons on the right.
+            let width = (ui.available_width() - VIEW_BUTTONS).max(0.0);
+            let height = ui.spacing().interact_size.y;
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, height),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(description).color(theme::TEXT_WEAK))
+                            .truncate(),
+                    )
+                    .on_hover_text(description.as_str());
+                },
+            );
+        }
+    }
+
+    /// The Randomize bar: the severity band, a new camera, the families, back and forward, the seed.
+    fn randomize_bar(&mut self, ui: &mut Ui) {
+        let can_roll = self.camera.is_some();
+        let band = self.band;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Randomize").color(theme::TEXT_WEAK))
+                .on_hover_text("Roll the camera's circuits: a whole new camera, or one family of them, at the severity picked here; every block's dice rolls the block alone");
+            for choice in Band::ALL {
+                if ui
+                    .selectable_label(band == choice, band_title(choice))
+                    .on_hover_text(band_hover(choice))
+                    .clicked()
+                {
+                    self.band = choice;
+                }
+            }
+            ui.separator();
+            let camera = ui
+                .add_enabled(can_roll, egui::Button::new("New camera"))
+                .on_hover_text(format!(
+                    "Roll a whole new camera at the {band} severity: a story of what the bender did, its circuits with their values and a name; the readout and the scene stay as set ({})",
+                    Action::NewCamera.label()
+                ));
+            if camera.clicked() {
+                self.roll(Scope::Camera);
+            }
+            for family in Family::ALL {
+                let sections: Vec<&str> = family.sections().iter().map(|section| section.name()).collect();
+                let button = ui
+                    .add_enabled(can_roll, egui::Button::new(family_title(family)).small())
+                    .on_hover_text(format!(
+                        "Roll the {} family anew ({}) at the {band} severity; every other section and the seed stay",
+                        family.name(),
+                        sections.join(", ")
+                    ));
+                if button.clicked() {
+                    self.roll(Scope::Family(family));
+                }
+            }
+            ui.separator();
+            let back = ui
+                .add_enabled(self.history.can_back(), egui::Button::new("Back"))
+                .on_hover_text(format!(
+                    "Return to the preset before the last roll, reset or preset change ({})",
+                    Action::Back.label()
+                ));
+            if back.clicked() {
+                self.back();
+            }
+            let forward = ui
+                .add_enabled(self.history.can_forward(), egui::Button::new("Forward"))
+                .on_hover_text(format!(
+                    "Return to the preset Back left ({})",
+                    Action::Forward.label()
+                ));
+            if forward.clicked() {
+                self.forward();
+            }
+            ui.separator();
+            let hover = match &self.last_roll {
+                Some(last) => format!(
+                    "The seed of the last roll, {} at the {} severity: type another and press Enter, or click the arrow, to roll it again from the same preset with that seed",
+                    last.request.scope.noun(),
+                    last.request.band
+                ),
+                None => "Type a seed and press Enter, or click the arrow, to roll a new camera with it".to_owned(),
+            };
+            ui.label(RichText::new("Seed").color(theme::TEXT_WEAK)).on_hover_text(&hover);
+            let field = ui
+                .add_enabled(
+                    can_roll,
+                    egui::DragValue::new(&mut self.roll_seed)
+                        .range(0..=u64::from(u32::MAX))
+                        .clamp_existing_to_range(false)
+                        .speed(0.2),
+                )
+                .on_hover_text(&hover);
+            let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            let again = ui
+                .add_enabled(can_roll, egui::Button::new("↻").small())
+                .on_hover_text(&hover);
+            if entered || again.clicked() {
+                self.reroll(self.roll_seed);
+            }
+        });
     }
 
     /// The bar above the status line for a video: step, play, the scrubber and the time.
@@ -1430,20 +1804,22 @@ impl App {
         }
     }
 
-    fn inspector(&mut self, ui: &mut Ui) -> Edit {
+    /// The strip and the panels; returns what the user did and what a block's dice or reset asked.
+    fn inspector(&mut self, ui: &mut Ui) -> (Edit, Option<Ask>) {
         let mut edit = Edit::default();
         if let Some(panel) = panels::strip::show(ui, &self.preset) {
             // The panels below scroll on the next pass.
-            self.scroll_to = Some(panel);
+            self.scroll_to = Some(Target::Panel(panel));
             ui.ctx().request_repaint();
         }
         ui.add_space(theme::GRID * 0.5);
         ui.separator();
         let target = self.scroll_to.take();
-        let Some(base) = self.camera.clone() else {
+        let (Some(base), Some(ranges)) = (self.camera.clone(), self.ranges.clone()) else {
             panels::hint(ui, "No camera is loaded.");
-            return edit;
+            return (edit, None);
         };
+        let mut bench = Bench::new(&ranges, self.band, target);
         let width = self
             .timing
             .as_ref()
@@ -1452,6 +1828,7 @@ impl App {
             });
         let timing = self.timing.clone();
         let mode = self.preset.readout.mode;
+        let bench = &mut bench;
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -1461,12 +1838,12 @@ impl App {
                     panels::scene::show(ui, &mut self.preset.scene)
                 });
                 edit |= section(ui, target, PanelId::Optics, |ui| {
-                    self.panels.optics.show(ui, &base)
+                    self.panels.optics.show(ui, bench, &base)
                 });
                 edit |= section(ui, target, PanelId::Sensor, |ui| {
-                    let mut edit = panels::sensor::show(ui, &mut self.preset, &base);
-                    edit |= self.panels.sensor.show(ui, &base);
-                    edit |= self.panels.leak.show(ui, &base);
+                    let mut edit = panels::sensor::show(ui, bench, &mut self.preset, &base);
+                    edit |= self.panels.sensor.show(ui, bench, &base);
+                    edit |= self.panels.leak.show(ui, bench, &base);
                     edit
                 });
                 edit |= section(ui, target, PanelId::Readout, |ui| {
@@ -1479,31 +1856,37 @@ impl App {
                     )
                 });
                 edit |= section(ui, target, PanelId::Clocks, |ui| {
-                    self.panels.clocks.show(ui, &base, timing.as_ref())
+                    self.panels.clocks.show(ui, bench, &base, timing.as_ref())
                 });
                 edit |= section(ui, target, PanelId::Afe, |ui| {
-                    let mut edit = self.panels.afe.show(ui, timing.as_ref());
-                    edit |= self.panels.reset.show(ui, &base);
-                    edit |= self.panels.serial.show(ui, &base);
+                    let mut edit = self.panels.afe.show(ui, bench, timing.as_ref());
+                    edit |= self.panels.reset.show(ui, bench, &base);
+                    edit |= self.panels.serial.show(ui, bench, &base);
                     edit
                 });
-                edit |= section(ui, target, PanelId::Bus, |ui| self.panels.bus.show(ui));
+                edit |= section(ui, target, PanelId::Bus, |ui| {
+                    self.panels.bus.show(ui, bench)
+                });
                 edit |= section(ui, target, PanelId::Clock, |ui| {
-                    self.panels.reclock.show(ui, &base, mode, timing.as_ref())
+                    self.panels
+                        .reclock
+                        .show(ui, bench, &base, mode, timing.as_ref())
                 });
                 edit |= section(ui, target, PanelId::Processor, |ui| {
-                    panels::isp::show(ui, &mut self.preset, &base, width, target)
+                    let jpeg = target == Some(Target::Panel(PanelId::Jpeg));
+                    panels::isp::show(ui, bench, &mut self.preset, &base, width, jpeg)
                 });
                 edit |= section(ui, target, PanelId::Memory, |ui| {
-                    self.panels.memory.show(ui, &base)
+                    self.panels.memory.show(ui, bench, &base)
                 });
-                if target == Some(PanelId::Power) {
+                if target == Some(Target::Panel(PanelId::Power)) {
                     ui.scroll_to_cursor(Some(Align::TOP));
                 }
-                edit |= self.panels.rail.show(ui, &base);
+                edit |= self.panels.rail.show(ui, bench, &base);
                 ui.add_space(theme::GRID * 2.0);
             });
-        edit
+        self.knobs = bench.take_drawn();
+        (edit, bench.asked())
     }
 
     fn central(&mut self, ui: &mut Ui, show_original: bool) {
@@ -1649,6 +2032,9 @@ impl eframe::App for App {
         Panel::top("toolbar")
             .frame(bar)
             .show(ui, |ui| self.toolbar(ui));
+        Panel::top("randomize")
+            .frame(bar)
+            .show(ui, |ui| self.randomize_bar(ui));
         Panel::bottom("status")
             .frame(bar)
             .show(ui, |ui| self.status_line(ui));
@@ -1659,7 +2045,7 @@ impl eframe::App for App {
                 .show(ui, |ui| self.transport(ui))
                 .inner;
         }
-        edit |= Panel::right("inspector")
+        let (inspected, asked) = Panel::right("inspector")
             .resizable(true)
             .default_size(INSPECTOR_WIDTH)
             .min_size(INSPECTOR_WIDTH - theme::GRID * 4.0)
@@ -1670,11 +2056,17 @@ impl eframe::App for App {
             )
             .show(ui, |ui| self.inspector(ui))
             .inner;
+        edit |= inspected;
         CentralPanel::no_frame().show(ui, |ui| self.central(ui, show_original));
         self.show_dialog(&ctx);
 
         if edit.changed {
             self.panels.apply(&mut self.preset);
+        }
+        match asked {
+            Some(Ask::Roll(block)) => self.roll(Scope::Block(block)),
+            Some(Ask::Reset(block)) => self.reset_block(block),
+            None => {}
         }
         if edit.power_cycle {
             self.power_cycle += 1;
@@ -1700,14 +2092,53 @@ impl eframe::App for App {
     }
 }
 
-/// Draws one inspector panel, scrolled into view if it is `target`, and a separator.
+/// The name of a severity band on the Randomize bar.
+fn band_title(band: Band) -> &'static str {
+    match band {
+        Band::Gentle => "Gentle",
+        Band::Broken => "Broken",
+        Band::Wrecked => "Wrecked",
+        Band::Explore => "Explore",
+    }
+}
+
+/// What a severity band rolls, for its hover text.
+fn band_hover(band: Band) -> String {
+    let [low, high] = band.span();
+    let what = match band {
+        Band::Gentle => "a photograph with something wrong with it",
+        Band::Broken => "strong damage over a scene that still reads",
+        Band::Wrecked => "destruction that still shows there was a scene",
+        Band::Explore => "anything from gentle to wrecked",
+    };
+    format!(
+        "Rolls make {what}: one severity from {low} to {high} sets every value of the roll, the dice's too"
+    )
+}
+
+/// The name of a family on the Randomize bar.
+fn family_title(family: Family) -> &'static str {
+    match family {
+        Family::Optics => "Optics",
+        Family::Sensor => "Sensor",
+        Family::Readout => "Readout",
+        Family::Afe => "AFE",
+        Family::Bus => "Bus",
+        Family::Clock => "Clock",
+        Family::Power => "Power",
+        Family::Memory => "Memory",
+        Family::Processor => "Processor",
+    }
+}
+
+/// Draws one inspector panel, scrolled into view if `target` asks for it, and a separator.
 fn section(
     ui: &mut Ui,
-    target: Option<PanelId>,
+    target: Option<Target>,
     id: PanelId,
     show: impl FnOnce(&mut Ui) -> Edit,
 ) -> Edit {
-    if target == Some(id) {
+    if target == Some(Target::Panel(id)) {
         ui.scroll_to_cursor(Some(Align::TOP));
     }
     let edit = show(ui);

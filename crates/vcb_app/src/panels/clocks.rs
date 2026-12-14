@@ -11,22 +11,30 @@ use eframe::egui::Ui;
 use vcb_core::preset::ClockBend;
 use vcb_core::{Camera, Preset, Timing};
 
-use crate::panels::{self, Edit, Knob, Scale};
+use crate::panels::{self, Bench, Block, Dial, Edit, Scale};
 
-/// The transfer-loss knob: 0.1 to 100 000 parts per million, logarithmic, stored as `cte`.
+/// The transfer-loss knob: parts per million lost per transfer, logarithmic, stored as `cte`.
 ///
 /// The A520's CCD loses about 10 ppm; at 1000 ppm a packet that crosses the whole array
 /// leaves about 1.7 lines of trail, at 100 000 ppm a melt of some 190 lines.
-pub const LOSS: Knob = Knob::log(0.1..=100_000.0, 0.1, " ppm").scaled(Scale::LossPpm);
+pub const LOSS: Dial = Dial::new("bend.clocks.cte").shown(Scale::LossPpm, " ppm");
 
-/// The fault-rate knobs: up to 1 kHz, logarithmic, with zero for none.
-pub const RATE: Knob = Knob::log(0.0..=1000.0, 0.01, " Hz");
+/// The vertical fault-rate knob: logarithmic, with zero for none.
+pub const V_RATE: Dial = Dial::new("bend.clocks.v_pulse_drop_hz");
 
-/// The stall-length knob: 1 to 500 native lines, logarithmic.
-pub const STALL: Knob = Knob::log(1.0..=500.0, 1.0, " lines");
+/// The stall-length knob: native lines, logarithmic.
+pub const STALL: Dial = Dial::new("bend.clocks.v_stall_lines");
+
+/// The horizontal glitch-rate knob: logarithmic, with zero for none.
+pub const H_RATE: Dial = Dial::new("bend.clocks.h_glitch_hz");
 
 /// The glitch-shift knob: up to the whole line, in percent.
-pub const SHIFT: Knob = Knob::linear(0.0..=100.0, " % of line", 0).scaled(Scale::Times(100.0));
+pub const SHIFT: Dial = Dial::new("bend.clocks.h_shift_frac")
+    .shown(Scale::Times(100.0), " % of line")
+    .decimals(0);
+
+/// Every knob of the panel.
+pub const DIALS: [Dial; 5] = [LOSS, V_RATE, STALL, H_RATE, SHIFT];
 
 /// The clock bend's switch and values.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,15 +92,21 @@ impl ClocksPanel {
     }
 
     /// Draws the panel; `timing` is the readout of the current scene, if known.
-    pub fn show(&mut self, ui: &mut Ui, camera: &Camera, timing: Option<&Timing>) -> Edit {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        bench: &mut Bench<'_>,
+        camera: &Camera,
+        timing: Option<&Timing>,
+    ) -> Edit {
         let mut edit = Edit::default();
-        if let Some(response) = panels::header(
+        edit.record(&panels::plain_bend_header(
             ui,
-            "Clocks",
-            Some((&mut self.enabled, "Bend the CCD's transfer clocks")),
-        ) {
-            edit.record(&response);
-        }
+            bench,
+            Block::Clocks,
+            &mut self.enabled,
+            "Bend the CCD's transfer clocks",
+        ));
         ui.scope(|ui| {
             if !self.enabled {
                 ui.multiply_opacity(panels::OFF_OPACITY);
@@ -105,8 +119,8 @@ impl ClocksPanel {
                     "Transfer loss",
                     "Charge left behind per vertical transfer (1 - CTE); trails grow along the readout",
                     &mut bend.cte,
-                    camera.sensor.cte,
-                    &LOSS,
+                    bench.default(&LOSS),
+                    &bench.knob(&LOSS),
                 );
                 let cte = bend.cte.unwrap_or(camera.sensor.cte);
                 panels::hint_row(
@@ -122,7 +136,7 @@ impl ClocksPanel {
                     "V pulse drops",
                     "Mean rate of vertical clock faults: stalls repeat rows, double pulses skip them",
                     &mut bend.v_pulse_drop_hz,
-                    &RATE,
+                    &bench.knob(&V_RATE),
                 );
                 if let Some(timing) = timing {
                     panels::hint_row(ui, &per_frame(bend.v_pulse_drop_hz, timing));
@@ -133,7 +147,7 @@ impl ClocksPanel {
                     "Stall length",
                     "Mean length of a vertical fault in lines of the full-size sensor",
                     &mut bend.v_stall_lines,
-                    &STALL,
+                    &bench.knob(&STALL),
                 );
                 panels::knob_row(
                     ui,
@@ -141,7 +155,7 @@ impl ClocksPanel {
                     "H glitches",
                     "Mean rate of horizontal register glitches, each a band of shifted lines",
                     &mut bend.h_glitch_hz,
-                    &RATE,
+                    &bench.knob(&H_RATE),
                 );
                 if let Some(timing) = timing {
                     panels::hint_row(ui, &per_frame(bend.h_glitch_hz, timing));
@@ -152,7 +166,7 @@ impl ClocksPanel {
                     "Glitch shift",
                     "Largest sideways shift of a glitch band, with wraparound",
                     &mut bend.h_shift_frac,
-                    &SHIFT,
+                    &bench.knob(&SHIFT),
                 );
             });
         });
