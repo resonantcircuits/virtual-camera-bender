@@ -66,8 +66,6 @@ pub(crate) enum Part {
     MemoryHeat,
     /// A marginal contact under the compressed buffer.
     Compressed,
-    /// The frame buffer in play with no fault: a brownout shows its stale content.
-    Stale,
     /// Missed reset-gate pulses.
     Drops,
     /// Weak reset-gate pulses.
@@ -113,8 +111,11 @@ pub(crate) fn roll(
             preset.sensor = exposure;
             preset.bend.sensor = Some(sensor);
         }
-        Section::Rail => bend.rail = Some(rail(ranges, draw, &has)),
-        Section::Clock => bend.clock = Some(clock(ranges, draw)),
+        Section::Rail => bend.rail = Some(rail(ranges, camera, draw, &has)),
+        Section::Clock => {
+            let feed = bend.rail;
+            bend.clock = Some(clock(ranges, camera, draw, feed.as_ref()));
+        }
         Section::Memory => bend.memory = Some(memory(ranges, camera, draw, &has)),
         Section::Reset => bend.reset = Some(reset(ranges, draw, &has)),
         Section::Serial => {
@@ -228,9 +229,44 @@ fn pin(label: &str) -> u8 {
 }
 
 fn bus(ranges: &Ranges, draw: &mut Draw) -> Option<BusBend> {
-    let sources = ranges.choices("bend.bus.source_pins");
+    let function = match pick(draw, ranges.choices("bend.bus.function")) {
+        Some("invert") => Function::Invert,
+        Some("divide") => Function::Divide,
+        _ => Function::Bypass,
+    };
+    // A gate's output on one of the top bits rewrites the frame into noise or a flat
+    // field: the inverter and the divider reach only the pins below them.
+    let mut targets = ranges.choices("bend.bus.target").clone();
+    if function != Function::Bypass {
+        let highest = targets
+            .items
+            .iter()
+            .filter_map(|item| item.label.parse::<Target>().ok())
+            .filter_map(|target| match target {
+                Target::Pin(pin) => Some(pin),
+                Target::Gnd => None,
+            })
+            .max()
+            .unwrap_or(0);
+        let ceiling = highest.saturating_sub(tuning::GATE_TOP_PINS);
+        for item in &mut targets.items {
+            if matches!(item.label.parse::<Target>(), Ok(Target::Pin(pin)) if pin > ceiling) {
+                item.clean = 0.0;
+                item.destroyed = 0.0;
+            }
+        }
+    }
+    let target: Target = parse(pick(draw, &targets)?);
+    // A pin bridged into itself changes nothing: the sources are the other pins.
+    let mut sources = ranges.choices("bend.bus.source_pins").clone();
+    for item in &mut sources.items {
+        if Target::Pin(pin(&item.label)) == target {
+            item.clean = 0.0;
+            item.destroyed = 0.0;
+        }
+    }
     let mut source_pins: Vec<u8> = draw
-        .pick_many(sources)
+        .pick_many(&sources)
         .into_iter()
         .map(|index| pin(&sources.items[index].label))
         .collect();
@@ -238,12 +274,6 @@ fn bus(ranges: &Ranges, draw: &mut Draw) -> Option<BusBend> {
         return None;
     }
     source_pins.sort_unstable_by(|a, b| b.cmp(a));
-    let target: Target = parse(pick(draw, ranges.choices("bend.bus.target"))?);
-    let function = match pick(draw, ranges.choices("bend.bus.function")) {
-        Some("invert") => Function::Invert,
-        Some("divide") => Function::Divide,
-        _ => Function::Bypass,
-    };
     // The capacitor sets how far along a line its charge looks, not the damage.
     let cap_uf = free(draw, ranges.number("bend.bus.cap_uf"), 2);
     let pot_kohm = value(draw, ranges.number("bend.bus.pot_kohm"), 2);
@@ -256,7 +286,9 @@ fn bus(ranges: &Ranges, draw: &mut Draw) -> Option<BusBend> {
     } else {
         0.0
     };
-    let common_bus = draw.switch(ranges.switch("bend.bus.common_bus"));
+    // Joined to its own inputs on a common bus, a gate latches the frame flat.
+    let common_bus =
+        draw.switch(ranges.switch("bend.bus.common_bus")) && function == Function::Bypass;
     Some(BusBend {
         source_pins,
         target,
@@ -468,7 +500,12 @@ fn sensor(
     (exposure, bend)
 }
 
-fn rail(ranges: &Ranges, draw: &mut Draw, has: &impl Fn(Part) -> bool) -> RailBend {
+fn rail(
+    ranges: &Ranges,
+    camera: &Camera,
+    draw: &mut Draw,
+    has: &impl Fn(Part) -> bool,
+) -> RailBend {
     let mut bend = RailBend::default();
     let source = ranges.number("bend.rail.source_ohm");
     if has(Part::Sag) {
@@ -487,11 +524,46 @@ fn rail(ranges: &Ranges, draw: &mut Draw, has: &impl Fn(Part) -> bool) -> RailBe
         if bend.source_ohm.is_none() {
             bend.source_ohm = Some(value(draw, source, 2));
         }
+        keep_above_brownout(camera, &mut bend);
     }
     bend
 }
 
-fn clock(ranges: &Ranges, draw: &mut Draw) -> ReclockBend {
+/// Lowers the spikes of `bend` so that one on the ripple's trough leaves the processor running.
+///
+/// Below the processor's brownout the frame is dead from the spike on, which no band
+/// should reach: a spike may take the rail down to [`tuning::BROWNOUT_MARGIN_V`] above
+/// it, and spikes with too little room to show are left out.
+fn keep_above_brownout(camera: &Camera, bend: &mut RailBend) {
+    let power = &camera.power;
+    let source = bend.source_ohm.unwrap_or(power.source_ohm);
+    let trough = power.rail_v - (bend.load_ma * source + bend.ripple_mv) * 1e-3;
+    let room_v = trough - power.dsp_brownout_v - tuning::BROWNOUT_MARGIN_V;
+    let most_ma = room_v / source * 1e3;
+    if bend.spike_ma <= most_ma {
+        return;
+    }
+    // Two significant digits, rounded down, so the rounding cannot take it past the room.
+    let lowered = round(most_ma * 0.95, 2);
+    if lowered < tuning::SMALLEST_SPIKE_MA {
+        bend.spike_ma = 0.0;
+        bend.spike_hz = 0.0;
+    } else {
+        bend.spike_ma = lowered;
+    }
+}
+
+/// Pixel periods of one still readout line of `camera`: optical black, image and blanking.
+fn line_periods(camera: &Camera) -> f64 {
+    f64::from(camera.sensor.ob_cols + camera.sensor.native_width + camera.still.hblank_px)
+}
+
+fn clock(
+    ranges: &Ranges,
+    camera: &Camera,
+    draw: &mut Draw,
+    rail: Option<&RailBend>,
+) -> ReclockBend {
     let osc = ranges.number("bend.clock.osc_mhz");
     let nominal = osc.default;
     // The detune follows the severity in parts per million on a logarithmic scale.
@@ -503,16 +575,44 @@ fn clock(ranges: &Ranges, draw: &mut Draw) -> ReclockBend {
         destroyed: (osc.destroyed / nominal - 1.0).abs() * 1e6,
         default: 0.0,
     };
-    let ppm = draw.number(&detune) * draw.sign();
+    let mut ppm = draw.number(&detune) * draw.sign();
+    let free_run = draw.chance_at(tuning::FREE_RUN_CHANCE);
+    let free_drift = value(draw, ranges.number("bend.clock.drift_ppm"), 2);
+    let drift_hz = value(draw, ranges.number("bend.clock.drift_hz"), 2);
+    let window = value(draw, ranges.number("bend.clock.hd_lock_px"), 2);
+    let slip = math::exp(lerp(
+        [
+            math::ln(tuning::LOCK_SLIP[0]),
+            math::ln(tuning::LOCK_SLIP[1]),
+        ],
+        draw.position(),
+    ));
+    let supply = ReclockBend::new(nominal).ppm_per_v;
+    let line = line_periods(camera) * 1e-6;
+    let (drift_ppm, hd_lock_px) = match rail {
+        // The oscillator follows a bent rail: its ripple is part of the wander, which a
+        // free-running line counter would add up into a sheared frame, so the processor
+        // holds the lines, with a window no narrower than the ripple's slip allows at the
+        // severity, and the drift takes what the ripple leaves. The bender trimmed the
+        // oscillator to the sagging rail's mean, so the sag does not detune it.
+        Some(rail) => {
+            let source = rail.source_ohm.unwrap_or(camera.power.source_ohm);
+            ppm += supply * rail.load_ma * source * 1e-3;
+            // A spike on a crest or a trough adds its dip to the ripple's swing.
+            let ripple = supply * (rail.ripple_mv + rail.spike_ma * source) * 1e-3;
+            let window = round(window.max(ripple * line / slip), 2);
+            let wander = slip * window / line;
+            (round((wander - ripple).max(0.0), 2), window)
+        }
+        None if free_run => (free_drift, 0.0),
+        None => (round(slip * window / line, 2), window),
+    };
     let mut bend =
         ReclockBend::new(round_places(nominal * (1.0 + ppm * 1e-6), 6).clamp(osc.min, osc.max));
-    bend.drift_ppm = value(draw, ranges.number("bend.clock.drift_ppm"), 2);
-    bend.drift_hz = free(draw, ranges.number("bend.clock.drift_hz"), 2);
-    bend.hd_lock_px = if draw.chance_at(tuning::FREE_RUN_CHANCE) {
-        0.0
-    } else {
-        value(draw, ranges.number("bend.clock.hd_lock_px"), 2)
-    };
+    let drift_range = ranges.number("bend.clock.drift_ppm");
+    bend.drift_ppm = drift_ppm.clamp(drift_range.min, drift_range.max);
+    bend.drift_hz = drift_hz;
+    bend.hd_lock_px = hd_lock_px;
     bend
 }
 

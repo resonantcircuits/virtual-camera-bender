@@ -73,15 +73,19 @@ pub(crate) const NAME_STEPS: [f64; 2] = [0.3, 0.72];
 
 /// Sections a roll of the whole camera aims for at severity 0 and at severity 1.
 ///
-/// Gentle rolls take one or two, broken two or three, wrecked three or four; an
-/// archetype's own sections count, and it keeps them all if the cap allows.
-pub(crate) const SECTIONS: [usize; 2] = [1, 4];
+/// Gentle rolls take one, now and then two, broken two, wrecked three; an archetype's
+/// own sections count, and it keeps them all if the cap allows. Each section at its
+/// wrecked end still shows the scene; four of them stacked bury it.
+pub(crate) const SECTIONS: [usize; 2] = [1, 3];
 
 /// Severity from which a whole-camera roll may mix in a second archetype.
 pub(crate) const MIX_SEVERITY: f64 = 0.5;
 
 /// Chance of mixing in a second archetype at [`MIX_SEVERITY`] and at severity 1.
-pub(crate) const MIX_CHANCE: [f64; 2] = [0.1, 0.4];
+///
+/// A second story's core sections join past the roll's aim for sections; more than
+/// one wrecked roll in four with four or five sections buries the scene too often.
+pub(crate) const MIX_CHANCE: [f64; 2] = [0.1, 0.25];
 
 /// The parts a section can take, each with its weight at severity 0 and 1, and how many.
 #[derive(Debug, Clone, Copy)]
@@ -99,14 +103,16 @@ pub(crate) fn parts(section: Section) -> SectionParts {
             parts: &[(Part::Bridge, 1.0, 1.0)],
             count: [1, 1],
         },
-        // The legacy's CCD clock took one to three of its four faults.
+        // The legacy's CCD clock took one to three of its four faults; here one or two of
+        // three, so a wrecked readout is not always all three. The transfer loss pinks the
+        // frame from a few hundred parts per million, so it is the rarer one.
         Section::Clocks => SectionParts {
             parts: &[
-                (Part::TransferLoss, 1.0, 1.0),
+                (Part::TransferLoss, 0.6, 0.7),
                 (Part::VerticalFaults, 0.7, 1.0),
                 (Part::RegisterGlitches, 1.0, 1.0),
             ],
-            count: [1, 3],
+            count: [1, 2],
         },
         // The legacy's AFE bend took one or two of its three couplings.
         Section::Afe => SectionParts {
@@ -129,26 +135,25 @@ pub(crate) fn parts(section: Section) -> SectionParts {
             ],
             count: [1, 2],
         },
+        // The sag and the ripple always; spikes join as the severity grows.
         Section::Rail => SectionParts {
             parts: &[
                 (Part::Sag, 1.0, 1.0),
                 (Part::Ripple, 1.0, 1.0),
-                (Part::Spikes, 0.4, 1.0),
+                (Part::Spikes, 1.0, 1.0),
             ],
-            count: [1, 3],
+            count: [2, 3],
         },
         Section::Clock => SectionParts {
             parts: &[(Part::Reclock, 1.0, 1.0)],
             count: [1, 1],
         },
-        // The stale buffer alone does nothing without a brownout: archetypes only.
         Section::Memory => SectionParts {
             parts: &[
                 (Part::AddressPins, 1.0, 1.0),
                 (Part::DataPins, 1.0, 0.9),
                 (Part::MemoryHeat, 0.6, 0.8),
                 (Part::Compressed, 0.3, 0.5),
-                (Part::Stale, 0.0, 0.0),
             ],
             count: [1, 2],
         },
@@ -180,9 +185,12 @@ pub(crate) fn parts(section: Section) -> SectionParts {
 
 /// Parts a section always takes, whatever else it takes.
 ///
-/// The rail's ripple carries its look: a steady sag shows only through the third of
-/// a stop the lockout allows, and spikes need the ripple's troughs to cross it.
-pub(crate) const ALWAYS: [(Section, Part); 1] = [(Section::Rail, Part::Ripple)];
+/// The rail's look is its troughs crossing the AFE's lockout: the sag of a weak source
+/// under load sets how far below it they reach, the ripple brings them. Ripple alone
+/// stays above the lockout (a steady rail shows only through the third of a stop the
+/// lockout allows), and spikes need the troughs to reach it.
+pub(crate) const ALWAYS: [(Section, Part); 2] =
+    [(Section::Rail, Part::Sag), (Section::Rail, Part::Ripple)];
 
 /// Parts that take their section alone.
 ///
@@ -236,12 +244,14 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
     Archetype {
         name: "the dying battery",
         weight: 1.0,
-        core: &[
-            (Section::Rail, &[Part::Sag, Part::Ripple, Part::Spikes]),
-            (Section::Memory, &[Part::Stale]),
-        ],
+        core: &[(Section::Rail, &[Part::Sag, Part::Ripple, Part::Spikes])],
         shuffle: false,
-        guests: &[Section::Clock, Section::Processor, Section::Clocks],
+        guests: &[
+            Section::Memory,
+            Section::Clock,
+            Section::Processor,
+            Section::Clocks,
+        ],
     },
     Archetype {
         name: "the heat gun",
@@ -253,9 +263,11 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
         shuffle: false,
         guests: &[Section::Clock, Section::Processor, Section::Clocks],
     },
+    // One of its three sections in a gentle roll, so the readout's clocks, the rarest
+    // family, turn up mostly here.
     Archetype {
         name: "ribbon damage",
-        weight: 1.0,
+        weight: 1.2,
         core: &[
             (Section::Clocks, &[]),
             (Section::Reset, &[]),
@@ -314,7 +326,7 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
     },
     Archetype {
         name: "the firmware",
-        weight: 0.7,
+        weight: 0.8,
         core: &[(Section::Processor, &[Part::Mosaic, Part::Jpeg])],
         shuffle: false,
         guests: &[Section::Memory, Section::Bus, Section::Sensor],
@@ -323,8 +335,17 @@ pub(crate) const ARCHETYPES: [Archetype; 10] = [
 
 /// Chance that a bus bend has patch resistors fitted, at severity 0 and 1.
 ///
-/// The legacy's resistance knob: often fitted on a gentle camera, rarely on a wrecked one.
-pub(crate) const BUS_SERIES_CHANCE: [f64; 2] = [0.6, 0.1];
+/// The legacy's resistance knob, fitted more often on a gentle camera. From about 70
+/// ohm they isolate the pins and the frame reads nearly clean, so they are the
+/// exception: a gentle bus shows through its pins and its pot.
+pub(crate) const BUS_SERIES_CHANCE: [f64; 2] = [0.25, 0.05];
+
+/// How many of the bus's top pins the inverter and the divider never drive.
+///
+/// A gate's output on D10 or D11 jumps a quarter or half of the scale with every edge
+/// of its sources: the frame turns to noise (the divider) or a flat field (the
+/// inverter at a low pot). On D9 and below the scene reads through the bend.
+pub(crate) const GATE_TOP_PINS: u8 = 2;
 
 /// Weights of an oscillator's frequency registers: `(register, weight)`.
 ///
@@ -382,9 +403,10 @@ pub(crate) const BLUE_CA_RATIO: [f64; 2] = [0.5, 1.2];
 
 /// Chance that a substrate roll lowers the bias for a bloom, at severity 0 and 1.
 ///
-/// The bloom needs an exposure some three stops long, so it is the rarer branch on a
-/// gentle camera; raised, the bias clips the highlights at the camera's exposure.
-pub(crate) const BLOOM_CHANCE: [f64; 2] = [0.1, 0.5];
+/// The bloom needs an exposure some three stops long, which whites out much of a
+/// daylight scene, so it is the rarer branch; raised, the bias clips the highlights at
+/// the camera's exposure.
+pub(crate) const BLOOM_CHANCE: [f64; 2] = [0.03, 0.15];
 
 /// How far a bloom roll lowers the bias below nominal, in volts, at severity 0 and 1.
 ///
@@ -392,13 +414,48 @@ pub(crate) const BLOOM_CHANCE: [f64; 2] = [0.1, 0.5];
 pub(crate) const BLOOM_BIAS_V: [f64; 2] = [0.8, 2.5];
 
 /// How many kinds of defect a damaged sensor shows, at severity 0 and 1.
-pub(crate) const DEFECT_KINDS: [usize; 2] = [1, 4];
+pub(crate) const DEFECT_KINDS: [usize; 2] = [1, 3];
 
 /// Chance that a reclock runs free, its line-start window shut, at severity 0 and 1.
-pub(crate) const FREE_RUN_CHANCE: [f64; 2] = [0.0, 0.1];
+///
+/// Free-running, the line counter adds up the oscillator's slip: a drift of tens of
+/// parts per million bands the frame with colour phase and leaves its geometry, a few
+/// hundred lean and shear it, a grading the roller follows. Held by the window, the
+/// picture shows nothing until the slip outruns it and then shears by much of its
+/// width (a520-loose-sync), a step. Every gentle reclock runs free; from the middle of
+/// the scale some hold, more as the severity grows. Above 1 at severity 0, so the
+/// chance stays 1 across the gentle band.
+pub(crate) const FREE_RUN_CHANCE: [f64; 2] = [1.2, 0.4];
 
-/// Chance that a faulted SDRAM pin is a marginal contact rather than a solid one.
-pub(crate) const MARGINAL_CHANCE: [f64; 2] = [0.5, 0.6];
+/// A held reclock's peak slip per line against its window, at severity 0 and 1.
+///
+/// Interpolated on a logarithmic scale. Below 1 the window holds every line; just
+/// above, the picture holds and lets go into a V that snaps back (a520-loose-sync's
+/// 1.4), and from about 2 it rolls with wedges of blanking (a520-reclock-roll). The
+/// step lies near 1.1 and depends on the drift's phase, and once a line lets go the
+/// slip adds up until the drift brings it back, so a held reclock shears hard: the
+/// broken band's 0.8 to 1.5 holds or lets go by its seed, the wrecked band's 1.9 to 3
+/// rolls. A rail's ripple feeds a held oscillator its wander at the ripple's rate.
+pub(crate) const LOCK_SLIP: [f64; 2] = [0.35, 3.0];
+
+/// Height above the processor's brownout that a spike on the ripple's trough leaves the rail.
+///
+/// Below the brownout the frame is dead from that line on (a520-dying-battery), which
+/// no band should reach.
+pub(crate) const BROWNOUT_MARGIN_V: f64 = 0.03;
+
+/// Smallest load spike a roll keeps after lowering it to stay above the brownout, in milliamperes.
+///
+/// Below it a spike's dip of a few tens of millivolts shows nothing; the rail keeps
+/// its sag and ripple alone.
+pub(crate) const SMALLEST_SPIKE_MA: f64 = 15.0;
+
+/// Chance that a faulted SDRAM pin is a marginal contact rather than a solid one, at severity 0 and 1.
+///
+/// A solid row pin folds a whole band of the frame (a520-mirror-bank); a marginal
+/// contact tears a few bands where its state changed between the write and the read,
+/// the gentler look.
+pub(crate) const MARGINAL_CHANCE: [f64; 2] = [0.85, 0.5];
 
 /// Fraction of the time a contact under the compressed buffer is faulted, at severity 0 and 1.
 ///
