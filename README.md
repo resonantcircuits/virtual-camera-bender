@@ -34,8 +34,9 @@ validation sheet puts our HPF, DIV and INV renders beside them; it is built by
 
 ## Build and run
 
-You need Rust 1.93 or later. Video also needs `ffmpeg` and `ffprobe` on `PATH` (or
-named by `VCB_FFMPEG` and `VCB_FFPROBE`).
+You need Rust 1.95 or later; in the repository rustup builds with the 1.99.1 that
+`rust-toolchain.toml` pins for the gates. Video also needs `ffmpeg` and `ffprobe` on
+`PATH` (or named by `VCB_FFMPEG` and `VCB_FFPROBE`).
 
 ```sh
 cargo build --release
@@ -103,8 +104,8 @@ and `--fps`. `vcb help <command>` lists the rest.
 ## Desktop app
 
 `cargo run --release -p vcb_app -- samples/sample-01.jpg` opens the app (binary
-`vcb-app`, Rust 1.95 or later) with the sample photo in front of the camera; without a
-file, open an image or a video with "Open…" or drop it on the window. Run it from the
+`vcb-app`) with the sample photo in front of the camera; without a file, open an image
+or a video with "Open…" or drop it on the window. Run it from the
 repository root so it finds `cameras/` (or set `VCB_CAMERAS`) and the `presets/` list,
 or build `target/Virtual Camera Bender.app` with `scripts/bundle-macos.sh`, which
 carries both. The inspector holds every stage in signal order, in physical units:
