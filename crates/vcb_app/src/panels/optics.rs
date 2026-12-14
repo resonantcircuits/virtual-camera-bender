@@ -1,4 +1,4 @@
-//! The optics bend: the IR-cut filter slid off the sensor, and the scene's estimated infrared.
+//! The optics bend: the IR-cut filter slid off the sensor, the scene's estimated infrared, the lens.
 //!
 //! The panel sets the preset's `[bend.optics]` section. The power switch seats or pulls
 //! the filter; the knob says how far it has slid off, from the top, as a percentage of
@@ -8,12 +8,22 @@
 //! so the infrared is guessed from each pixel's linear colour, a weighted sum of red,
 //! green and blue scaled by an overall level, and raised on foliage only on the
 //! explicit assumption that green means chlorophyll. Weights and factors are
-//! dimensionless, shown as factors with two decimals. [`OpticsPanel`] keeps every value
-//! while the filter is seated.
+//! dimensionless, shown as factors with two decimals.
+//!
+//! Last, the "Lens" block with its own switch, the lens as the factory built it or
+//! reassembled: the lateral colour of the red and blue images, each dimmed at the
+//! camera's `[lens] lateral_ca_frac` until moved, in percent of the half diagonal, the
+//! figure a lens test reports, and the optical axis moved off the frame's centre by a
+//! decentred element, in percent of the half width and height. A readout shows how far
+//! each colour lands from green at the far corner, in photosites of the native sensor.
+//! The two switches share the section: a lens reassembled with the filter seated writes
+//! `ir_cut_pulled_frac = 0`, since the section's default pulls the filter, so the lens
+//! knobs never move the filter. [`OpticsPanel`] keeps every value while its switch is
+//! off.
 
 use eframe::egui::Ui;
 use vcb_core::preset::OpticsBend;
-use vcb_core::{Camera, Preset};
+use vcb_core::{Camera, Preset, math};
 
 use crate::panels::{self, Edit, Knob, PanelId, Scale};
 
@@ -28,6 +38,52 @@ pub const FOLIAGE: Knob = Knob::linear(0.0..=8.0, " ×", 2);
 
 /// The weight knobs: each channel's share of the infrared, 0 to 1.
 pub const WEIGHT: Knob = Knob::linear(0.0..=1.0, " ×", 2);
+
+/// The lateral colour knob: −2 to 2 % of the half diagonal at the corner, red or blue against green.
+///
+/// Lens tests grade above 0.15 % as severe; 2 % is a lens with an element missing. The
+/// unit reads "% at corner", short enough for the panel's column; the tooltip names
+/// the half diagonal.
+pub const LATERAL_CA: Knob =
+    Knob::linear(-2.0..=2.0, " % at corner", 2).scaled(Scale::Times(100.0));
+
+/// The decentring knob across the frame: −100 to 100 % of the half width.
+pub const DECENTRE_X: Knob =
+    Knob::linear(-100.0..=100.0, " % of half width", 0).scaled(Scale::Times(100.0));
+
+/// The decentring knob down the frame: −100 to 100 % of the half height.
+pub const DECENTRE_Y: Knob =
+    Knob::linear(-100.0..=100.0, " % of half height", 0).scaled(Scale::Times(100.0));
+
+/// The lateral colour rows: label, channel index (0 red, 1 blue) and tooltip.
+const LATERAL: [(&str, usize, &str); 2] = [
+    (
+        "Red shift",
+        0,
+        "How far the red image lies from the green one at the corner, in percent of the distance from the centre to the corner (the half diagonal), positive outward: a lens reassembled with an element swapped or missing loses the correction of its lateral colour, and with red out a bright object fringes red on its side away from the axis; the camera's own figure shown dimmed",
+    ),
+    (
+        "Blue shift",
+        1,
+        "How far the blue image lies from the green one at the corner, in percent of the half diagonal, positive outward; negative pulls blue in towards the axis, so a bright object fringes blue on its side towards the axis; the camera's own figure shown dimmed",
+    ),
+];
+
+/// The decentring rows: label, axis index (0 across, 1 down), knob and tooltip.
+const DECENTRE: [(&str, usize, &Knob, &str); 2] = [
+    (
+        "Decentre x",
+        0,
+        &DECENTRE_X,
+        "The optical axis moved right of the frame's centre by an element seated off its axis, in percent of the half width; in the sensor's landscape orientation, so a portrait frame shows it turned: the fringes vanish at the axis and widen towards the far side, and the vignetting centres on it",
+    ),
+    (
+        "Decentre y",
+        1,
+        &DECENTRE_Y,
+        "The optical axis moved down from the frame's centre, in percent of the half height; in the sensor's landscape orientation, so a portrait frame shows it turned",
+    ),
+];
 
 /// The weight rows: label, channel index and tooltip.
 const WEIGHTS: [(&str, usize, &str); 3] = [
@@ -48,16 +104,39 @@ const WEIGHTS: [(&str, usize, &str); 3] = [
     ),
 ];
 
-/// The optics bend's switch and values.
+/// The lateral colour of a freshly reassembled lens, `[red, blue]` in fractions of the half diagonal.
 ///
-/// The default holds the core's values, the filter fully off the sensor and the
-/// infrared from the weighted sum alone, with the filter seated.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// An element swapped or seated back to front: red 0.4 % out and blue 0.3 % in at the
+/// corner, past the 0.15 % lens tests call severe, about 6 and 4 photosites at the
+/// A520's corner, so the fringes show at 1:1 and faintly at the previews' size.
+pub const FRESH_LATERAL_CA_FRAC: [f64; 2] = [0.004, -0.003];
+
+/// The optics bend's two switches and values.
+///
+/// The default holds the core's filter and estimate, the filter fully off the sensor and
+/// the infrared from the weighted sum alone, and a lens with [`FRESH_LATERAL_CA_FRAC`]
+/// on a centred axis, with the filter seated and the lens as the factory built it.
+#[derive(Debug, Clone, PartialEq)]
 pub struct OpticsPanel {
-    /// Whether the filter is pulled: the bend is patched in.
+    /// Whether the filter is pulled.
     pub enabled: bool,
-    /// The values, kept while the filter is seated.
+    /// Whether the lens is reassembled: its lateral colour and its axis are written.
+    pub lens: bool,
+    /// The values, the filter's kept while it is seated and the lens's while it is the factory's.
     pub bend: OpticsBend,
+}
+
+impl Default for OpticsPanel {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            lens: false,
+            bend: OpticsBend {
+                lateral_ca_frac: Some(FRESH_LATERAL_CA_FRAC),
+                ..OpticsBend::default()
+            },
+        }
+    }
 }
 
 impl OpticsPanel {
@@ -69,21 +148,51 @@ impl OpticsPanel {
         panel
     }
 
-    /// Sets the panel from `preset`; without an optics bend only the switch moves.
+    /// Sets the panel from `preset`; without an optics bend only the switches move.
+    ///
+    /// The lens is reassembled where the section sets a lateral colour or moves the
+    /// axis; the filter is pulled where the section pulls it at all, or where it bends
+    /// nothing else. The estimate of the infrared is the section's either way; the
+    /// filter's position is kept while the filter is seated, the lens's values while
+    /// the lens is the factory's.
     pub fn load(&mut self, preset: &Preset) {
-        match preset.bend.optics {
-            Some(bend) => {
-                self.enabled = true;
-                self.bend = bend;
-            }
-            None => self.enabled = false,
+        let Some(bend) = preset.bend.optics else {
+            self.enabled = false;
+            self.lens = false;
+            return;
+        };
+        self.lens = lens_bent(&bend);
+        self.enabled = bend.ir_cut_pulled_frac > 0.0 || !self.lens;
+        self.bend.nir_weights = bend.nir_weights;
+        self.bend.foliage_nir = bend.foliage_nir;
+        self.bend.nir_scale = bend.nir_scale;
+        if self.enabled {
+            self.bend.ir_cut_pulled_frac = bend.ir_cut_pulled_frac;
+        }
+        if self.lens {
+            self.bend.lateral_ca_frac = bend.lateral_ca_frac;
+            self.bend.decentre_frac = bend.decentre_frac;
         }
     }
 
-    /// The preset's `[bend.optics]` section; `None` while the filter is seated.
+    /// The preset's `[bend.optics]` section; `None` while the filter is seated and the lens the factory's.
+    ///
+    /// With the filter seated the section holds it in place, `ir_cut_pulled_frac = 0`;
+    /// with the factory's lens it holds no lateral colour and a centred axis.
     #[must_use]
     pub fn bend(&self) -> Option<OpticsBend> {
-        self.enabled.then_some(self.bend)
+        if !self.enabled && !self.lens {
+            return None;
+        }
+        let mut bend = self.bend;
+        if !self.enabled {
+            bend.ir_cut_pulled_frac = 0.0;
+        }
+        if !self.lens {
+            bend.lateral_ca_frac = None;
+            bend.decentre_frac = [0.0, 0.0];
+        }
+        Some(bend)
     }
 
     /// Writes the panel into `preset`.
@@ -91,7 +200,7 @@ impl OpticsPanel {
         preset.bend.optics = self.bend();
     }
 
-    /// Draws the panel for `camera`, whose lens sets the softness of the filter's edge.
+    /// Draws the panel for `camera`, whose lens sets the softness of the filter's edge and the lateral colour.
     pub fn show(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
         let mut edit = Edit::default();
         edit.record(&panels::bend_header(
@@ -171,8 +280,126 @@ impl OpticsPanel {
                 ),
             );
         });
+        edit |= self.show_lens(ui, camera);
         edit
     }
+
+    /// Draws the lens block: its switch, the lateral colour, the axis and the readout.
+    fn show_lens(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+        let mut edit = Edit::default();
+        edit.record(&panels::block_header(
+            ui,
+            "Lens",
+            &mut self.lens,
+            "Lens",
+            ["factory", "reassembled"],
+        ));
+        ui.scope(|ui| {
+            if !self.lens {
+                ui.multiply_opacity(panels::OFF_OPACITY);
+            }
+            let bend = &mut self.bend;
+            let own = camera.lens.lateral_ca_frac;
+            panels::grid(ui, "optics-lens", |ui| {
+                for (label, channel, hover) in LATERAL {
+                    let mut value = bend.lateral_ca_frac.unwrap_or(own)[channel];
+                    let before = value;
+                    panels::default_row(
+                        ui,
+                        &mut edit,
+                        label,
+                        hover,
+                        &mut value,
+                        own[channel],
+                        &LATERAL_CA,
+                    );
+                    if value.total_cmp(&before).is_ne() {
+                        set_lateral(&mut bend.lateral_ca_frac, own, channel, value);
+                    }
+                }
+                for (label, axis, knob, hover) in DECENTRE {
+                    panels::knob_row(
+                        ui,
+                        &mut edit,
+                        label,
+                        hover,
+                        &mut bend.decentre_frac[axis],
+                        knob,
+                    );
+                }
+            });
+            panels::hint(ui, &lens_readout(camera, bend));
+        });
+        edit
+    }
+}
+
+/// Whether `bend` changes the lens: it sets a lateral colour or moves the optical axis.
+#[must_use]
+pub fn lens_bent(bend: &OpticsBend) -> bool {
+    bend.lateral_ca_frac.is_some() || bend.decentre_frac.iter().any(|&frac| frac != 0.0)
+}
+
+/// Sets one channel of the lens's lateral colour, the other kept; the camera's own figure is `None`.
+///
+/// `own` is the camera's `[lens] lateral_ca_frac`. A pair equal to it is the camera's
+/// lens and is stored as `None`, so a channel returned to the camera's figure while the
+/// other is too leaves no override.
+pub fn set_lateral(lateral: &mut Option<[f64; 2]>, own: [f64; 2], channel: usize, value: f64) {
+    let mut pair = lateral.unwrap_or(own);
+    pair[channel] = value;
+    let differs = pair.iter().zip(own).any(|(a, b)| a.total_cmp(&b).is_ne());
+    *lateral = differs.then_some(pair);
+}
+
+/// The shift of the red and blue images against green at the far corner, in native photosites.
+///
+/// The images are scaled by `1 + frac` about the optical axis, so a point moves `frac`
+/// times its distance from the axis; the far corner lies `1 + |x|` half widths and `1 +
+/// |y|` half heights from an axis decentred by `[x, y]`.
+#[must_use]
+pub fn corner_shift_px(camera: &Camera, bend: &OpticsBend) -> [f64; 2] {
+    let frac = bend.lateral_ca_frac.unwrap_or(camera.lens.lateral_ca_frac);
+    let half_width = 0.5 * f64::from(camera.sensor.native_width);
+    let half_height = 0.5 * f64::from(camera.sensor.native_height);
+    let reach = math::hypot(
+        half_width * (1.0 + bend.decentre_frac[0].abs()),
+        half_height * (1.0 + bend.decentre_frac[1].abs()),
+    );
+    frac.map(|frac| frac * reach)
+}
+
+/// The readout under the lens's knobs: how far red and blue land from green at the far corner.
+#[must_use]
+pub fn lens_readout(camera: &Camera, bend: &OpticsBend) -> String {
+    let sensor = &camera.sensor;
+    let [red, blue] = corner_shift_px(camera, bend);
+    if red == 0.0 && blue == 0.0 {
+        return "Red, green and blue meet: no lateral colour.".to_owned();
+    }
+    let place = |shift: f64| {
+        if shift == 0.0 {
+            "on green".to_owned()
+        } else {
+            format!(
+                "{} px {}",
+                panels::significant(shift.abs(), 2),
+                if shift > 0.0 { "out" } else { "in" }
+            )
+        }
+    };
+    let corner = if bend.decentre_frac.iter().any(|&frac| frac != 0.0) {
+        "far corner"
+    } else {
+        "corners"
+    };
+    format!(
+        "At the {corner}, red {} and blue {} of green, on the {} × {} sensor.",
+        place(red),
+        place(blue),
+        sensor.native_width,
+        sensor.native_height,
+    )
 }
 
 /// The estimated infrared of a grey surface relative to its visible level.

@@ -8,9 +8,9 @@
 //! just ended. The app turns those into preview and full renders.
 //!
 //! Panels of bends ([`optics`], [`clocks`], [`afe`], [`bus`], [`reclock`], [`memory`],
-//! [`rail`]) and the bend blocks inside the sensor and AFE panels (the sensor bend and
-//! the light leak, the reset gate and the serial link) hold their switch positions and
-//! values even while the bend is switched off, which the preset cannot store, and write
+//! [`rail`]) and the bend blocks inside the optics, sensor and AFE panels (the lens, the
+//! sensor bend, the damaged array and the light leak, the reset gate and the serial
+//! link) hold their switch positions and values even while the bend is switched off, which the preset cannot store, and write
 //! their section of the preset with `apply`; [`Panels`] holds the eleven, and the
 //! [`readout`] panel's long edge, which it keeps while the resolution is native, where
 //! the preset cannot hold one. The other panels, and the readout panel's other
@@ -96,7 +96,7 @@ impl BitOrAssign for Edit {
 pub enum PanelId {
     /// Scene input.
     Scene,
-    /// The IR-cut filter bend, `[bend.optics]`.
+    /// The IR-cut filter and the lens, `[bend.optics]`.
     Optics,
     /// Sensor.
     Sensor,
@@ -146,9 +146,9 @@ impl PanelId {
 pub struct Panels {
     /// The readout's long edge, kept at native resolution.
     pub readout: readout::ReadoutPanel,
-    /// The IR-cut filter bend.
+    /// The IR-cut filter and the lens.
     pub optics: optics::OpticsPanel,
-    /// The sensor bend, a block in the sensor panel.
+    /// The sensor bend and the damaged array, blocks in the sensor panel.
     pub sensor: sensor::SensorBendPanel,
     /// The light leak, a block in the sensor panel.
     pub leak: sensor::LeakPanel,
@@ -468,15 +468,19 @@ pub fn override_row(
 }
 
 /// A grid row with a choice whose value may be the camera's own, as `None`.
+///
+/// The camera's choice `default` is shown dimmed; picking an option sets the value,
+/// and the reset button returns it to `None`.
 pub fn override_choice<T: PartialEq + Copy>(
     ui: &mut Ui,
     edit: &mut Edit,
     label: &str,
+    hover: &str,
     value: &mut Option<T>,
     default: T,
     options: &[(T, &str)],
 ) {
-    row_label(ui, label);
+    row_label(ui, label).on_hover_text(hover);
     let touched = value.is_some();
     let mut shown = value.unwrap_or(default);
     let response = ui
@@ -486,7 +490,8 @@ pub fn override_choice<T: PartialEq + Copy>(
             }
             choice(ui, &mut shown, options)
         })
-        .inner;
+        .inner
+        .on_hover_text(hover);
     if response.changed() {
         *value = Some(shown);
     }

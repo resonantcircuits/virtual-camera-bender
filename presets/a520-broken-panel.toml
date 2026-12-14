@@ -1,0 +1,33 @@
+# Canon PowerShot A520 with a damaged CCD: dead and hot columns, charge traps, dead and hot clusters.
+# The camera dropped on stone, or zapped through an open battery door: the array has blocked and
+# leaking vertical registers, charge traps and clusters of dead and hot photosites, none of them
+# in the processor's defect map, which knows only the factory's. A blocked register passes no
+# charge from beyond its defect, so the column is dark from there to the edge away from the
+# horizontal register; a leaking site adds a dark charge to every packet crossing it, so its
+# column is bright from there on, white, pink or orange where the charge clips a channel; a trap
+# takes up to its capacity from every packet and gives it back slowly, so its column darkens
+# where the charge is low, a dark or lavender line across the water and the grass, and hides in
+# the bright sky; a cluster is a few photosites dead or hot together. The sample is a portrait, so
+# the sensor's columns run across the upright frame: lines from a point to the right edge, each a
+# dotted pair at 1:1 where the demosaic meets a one-column defect, and coloured specks. The
+# defects are the unit's, hashed from the camera's unit_seed, so every frame and every seed shows
+# the same ones; they are drawn at the same places at every size, one photosite wide, so a 300 px
+# thumbnail shows bold lines and a native still hairlines. The movie readout keeps them as faint
+# columns. The legacy gallery's Broken Panel also dropped scanlines; that is a failing supply,
+# not a damaged sensor (a520-sieve), and is left out.
+# Tuned by eye on samples/sample-01.jpg: docs/research/stage22-tuning-notes.md.
+camera = "a520"
+description = "A damaged CCD: dead and hot columns across the frame, charge traps in the shadows, dead and hot specks."
+seed = 1
+
+[readout]
+mode = "still"
+resolution = "native"
+
+[bend.sensor]
+dead_columns_per_mpix = 1.5         # PROVISIONAL, by eye: 6 blocked registers on this unit's 3.9 MP
+hot_columns_per_mpix = 2.0          # PROVISIONAL, by eye: 11 leaking sites, the bright lines; at 1.0 this unit's three sit in the bright grass and hardly show
+trap_columns_per_mpix = 2.0         # PROVISIONAL, by eye: 3 traps on this unit (8 on average), seen where the charge is low, in the water and the grass
+trap_capacity_e = 4000.0            # PROVISIONAL, by eye: a third of reference white's charge, so the dark grass shows them; 500 hides them
+dead_clusters_per_mpix = 5.0        # PROVISIONAL, by eye: 88 dark photosites in about 20 clusters
+hot_clusters_per_mpix = 5.0         # PROVISIONAL, by eye: 53 grey to white photosites in about 15 clusters

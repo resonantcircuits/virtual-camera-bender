@@ -1,13 +1,15 @@
 //! The signal-path strip: the camera's stages in signal order, above the panels.
 //!
 //! Scene → Sensor → Readout → AFE → ADC → Bus → Clock → Processor → Memory → JPEG. A
-//! stage with a bend patched in (the IR-cut filter pulled off the sensor, the sensor
-//! bend or a light leak, the clocks on the readout, the AFE bend, the faulted reset
-//! gate or the noisy serial link, the bus bend, the master-clock reclock, the memory's
-//! pin faults or heat) or with processor overrides is lit in the accent colour. The supply rail has no stage of its own: it
-//! feeds the AFE, the bus and the processor, so a rail bend lights those three. The
-//! JPEG lights when the memory bend reaches the compressed buffer, and leads to the
-//! memory panel.
+//! stage with a bend patched in (the IR-cut filter pulled off the sensor or the lens
+//! reassembled, the sensor bend, a damaged array or a light leak, the clocks on the
+//! readout, the AFE bend, the faulted reset gate or the noisy serial link, the bus
+//! bend, the master-clock reclock, the memory's pin faults or heat) or with processor
+//! overrides, the mosaic phase among them, is lit in the accent colour. The supply
+//! rail has no stage of its own: it feeds the AFE, the bus and the processor, so a
+//! rail bend lights those three. The JPEG lights when the memory bend reaches the
+//! compressed buffer, and leads to the memory panel, or when the preset picks the
+//! JPEG quality, and leads to the readout panel, where the quality is set.
 //!
 //! Clicking a stage asks the inspector to scroll to the panel of what bends it: a lit
 //! scene to the optics, a lit readout to the clocks, a stage lit by the rail alone to
@@ -101,7 +103,8 @@ impl Stage {
     /// sensor panel, light the sensor; the reset gate (`[bend.reset]`) and the serial
     /// link (`[bend.serial]`), blocks in the AFE panel, light the AFE as its bend does.
     /// A memory bend that reaches the compressed buffer (`reaches_jpeg`) lights the
-    /// JPEG too and leads to the Memory panel.
+    /// JPEG too and leads to the Memory panel; a quality the preset picks (`[readout]
+    /// jpeg`) lights it and leads to the Readout panel, the memory coming first.
     #[must_use]
     pub fn bent_by(self, preset: &Preset) -> Option<PanelId> {
         let bend = &preset.bend;
@@ -123,7 +126,8 @@ impl Stage {
                 .memory
                 .as_ref()
                 .filter(|memory| memory.reaches_jpeg)
-                .map(|_| PanelId::Memory),
+                .map(|_| PanelId::Memory)
+                .or_else(|| preset.readout.jpeg.is_some().then_some(PanelId::Readout)),
             Self::Adc => None,
         }
     }

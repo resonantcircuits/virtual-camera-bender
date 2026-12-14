@@ -381,3 +381,25 @@ fn the_a540_melt_clocks_render_their_golden_frame() {
 fn the_a530_warp_clocks_render_their_golden_frame() {
     check("a520-a530-warp");
 }
+
+/// The processor one row off the mosaic under grey world: the maze without the cast.
+#[test]
+fn the_zipper_mosaic_phase_renders_its_golden_frame() {
+    check("a520-zipper");
+}
+
+/// The unit's column and cluster defects are drawn at the native fractions of the frame,
+/// one virtual column or photosite wide, so the 160 by 120 golden shows the native
+/// still's lines and specks.
+#[test]
+fn the_broken_panel_defects_render_their_golden_frame() {
+    check("a520-broken-panel");
+}
+
+/// The Normal tables and the decentred lens, whose fringes are about a quarter of a pixel
+/// at the golden's far corner: the golden differs from the clean camera's mostly in the
+/// vignetting, which centres on the moved axis, then in the JPEG's blocks.
+#[test]
+fn the_tourist_lens_and_quality_render_their_golden_frame() {
+    check("a520-tourist");
+}

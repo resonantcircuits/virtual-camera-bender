@@ -1,0 +1,31 @@
+# Canon PowerShot A520 as a tourist's compact: the Normal JPEG quality and a knocked zoom's fringes.
+# A holiday camera set to Normal compression to stretch the card it came with (`[readout] jpeg`,
+# the camera's own coarsest tables), its zoom knocked in a fall so that an element sits off its
+# axis and out of its correction: the red image lands 0.2 % of the half diagonal outward of green
+# and the blue 0.15 % inward, at and past the 0.15 % a lens test calls severe, and the optical
+# axis has moved 30 % of the half width off the centre, so the fringes vanish on one side and
+# widen towards the other, the vignetting with them. In the portrait sample the axis lies towards
+# the sky, and the grass and the rocks at the foot of the frame take red and blue outlines, red
+# 3.4 and blue 2.6 photosites off green at the far corners, while the tree in the middle stays
+# clean; the Normal tables smooth the sky's grain into soft blotches. At the size of the screen
+# the photograph is almost fine; at 1:1 it is a cheap camera's. The filter stays seated: the
+# optics section's default pulls it, so a bent lens alone sets ir_cut_pulled_frac = 0. The
+# fringes are a fraction of the frame, under a pixel on a 300 px thumbnail; a 640-pixel sensor
+# (--long-edge 640, a stand-in for the camera's 640 x 480 setting, which the processor scales
+# down from the full sensor) shows the blocks larger against the frame, as a snapshot would. The
+# legacy gallery's Tourist Compact '03 also burnt in a datestamp, an overlay of the processor's
+# that the post stage might add; it is not modelled.
+# Tuned by eye on samples/sample-01.jpg: docs/research/stage22-tuning-notes.md.
+camera = "a520"
+description = "A tourist's compact at Normal quality with a knocked zoom: almost fine, colour fringes towards one side."
+seed = 1
+
+[readout]
+mode = "still"
+resolution = "native"
+jpeg = "normal"                     # the camera's coarsest tables; its stills default to superfine
+
+[bend.optics]
+ir_cut_pulled_frac = 0.0            # the filter stays in place; only the lens is bent
+lateral_ca_frac = [0.002, -0.0015]  # PROVISIONAL, by eye: red 0.2 % out, blue 0.15 % in at the corner; the A520's own is unmeasured, under a pixel
+decentre_frac = [0.3, 0.0]          # PROVISIONAL, by eye: the axis 30 % of the half width off centre, towards the sky of a portrait

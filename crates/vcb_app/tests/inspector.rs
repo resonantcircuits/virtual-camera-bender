@@ -434,7 +434,6 @@ fn the_stage19_blocks_draw_and_every_new_control_is_reachable() {
                 "Green",
                 "Blue",
                 "Near infrared",
-                "0.500 × white at the top edge, 1/e after 511 of the sensor's 1704 rows, 3.57 % at the bottom edge.",
             ],
         ),
         ("AFE", &["Serial link", "SDATA contact noisy", "Bit error"]),
@@ -463,6 +462,16 @@ fn the_stage19_blocks_draw_and_every_new_control_is_reachable() {
                 shows(&painted, text),
                 "a click on the lit {stage} stage shows \"{text}\": {:?}",
                 on_screen(&painted)
+            );
+        }
+        if stage == "Sensor" {
+            // The leak's readout sits below the damaged array's block: the wheel brings it up.
+            let scrolled = window.scroll(&painted, "Light leak", 200.0);
+            let readout = "0.500 × white at the top edge, 1/e after 511 of the sensor's 1704 rows, 3.57 % at the bottom edge.";
+            assert!(
+                shows(&scrolled, readout),
+                "the wheel scrolls the leak's readout into view: {:?}",
+                on_screen(&scrolled)
             );
         }
         if stage == "AFE" {

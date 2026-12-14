@@ -1,4 +1,4 @@
-//! The readout panel: readout mode, sensor resolution, long edge, orientation, seed and power.
+//! The readout panel: readout mode, sensor resolution, long edge, JPEG quality, orientation, seed and power.
 //!
 //! Below the controls the panel shows what the readout derives for the current scene:
 //! the sensor size and rows read, the output frame (the movie readout's frame is
@@ -10,14 +10,21 @@
 //! the bends at the scale of the previews; the knob is dimmed at native resolution.
 //! [`ReadoutPanel`] keeps the knob's setting while the resolution is native, which
 //! the preset cannot store.
+//!
+//! The JPEG quality is the photographer's menu setting, the preset's `[readout] jpeg`:
+//! one of the camera's quantisation tables, superfine, fine or normal, dimmed at the
+//! readout mode's own quality until picked, with a reset back to it. It reaches the
+//! still and the movie alike.
 
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 
 use eframe::egui::{DragValue, Ui};
+use vcb_core::codec::Quality;
 use vcb_core::preset::{Mode, Orientation, Readout, Resolution};
-use vcb_core::{Preset, Timing};
+use vcb_core::{Camera, Preset, Timing};
 
+use crate::panels::isp::camera_quality;
 use crate::panels::{self, Edit, Knob};
 use crate::shortcuts::Action;
 
@@ -35,6 +42,16 @@ pub const LONG_EDGE: Knob = Knob::log(0.0..=4096.0, 160.0, " px")
 
 /// What the long edge is for, on the knob and its label.
 const LONG_EDGE_HOVER: &str = "Limits the match-input sensor to this many pixels on its long side, the input's aspect kept. The bends are sized in sensor pixels and lines, so a small virtual sensor shows them large, as the previews do; off keeps the input's size. The camera's own 4 MP sensor is the Native resolution";
+
+/// What the JPEG quality is, on its label and choice.
+const JPEG_HOVER: &str = "The quality the photographer picks in the camera's menu: the camera's own quantisation tables for superfine, fine or normal, coarser in that order, so normal shows blocks and ringing on fine detail and smooth skies; the readout mode's own quality shown dimmed";
+
+/// The JPEG quality choices, from the finest to the coarsest.
+pub const QUALITIES: [(Quality, &str); 3] = [
+    (Quality::Superfine, "Superfine"),
+    (Quality::Fine, "Fine"),
+    (Quality::Normal, "Normal"),
+];
 
 /// The readout panel's state that the preset cannot hold: the long-edge knob.
 ///
@@ -71,7 +88,7 @@ impl ReadoutPanel {
         preset.readout.long_edge = self.long_edge(preset.readout.resolution);
     }
 
-    /// Draws the readout controls for `preset`.
+    /// Draws the readout controls for `preset` on `camera`.
     ///
     /// `timing` is the derived readout, if valid; `running` the number of frames the
     /// full render's simulator has run since power-on, if it has run.
@@ -79,6 +96,7 @@ impl ReadoutPanel {
         &mut self,
         ui: &mut Ui,
         preset: &mut Preset,
+        camera: &Camera,
         timing: Option<&Timing>,
         running: Option<u64>,
     ) -> Edit {
@@ -117,6 +135,17 @@ impl ReadoutPanel {
             ui.end_row();
 
             self.long_edge_row(ui, &mut edit, preset.readout.resolution);
+
+            let own = camera_quality(camera, preset.readout.mode);
+            panels::override_choice(
+                ui,
+                &mut edit,
+                "JPEG quality",
+                JPEG_HOVER,
+                &mut preset.readout.jpeg,
+                own,
+                &QUALITIES,
+            );
 
             panels::row_label(ui, "Orientation");
             edit.record(&panels::choice(
