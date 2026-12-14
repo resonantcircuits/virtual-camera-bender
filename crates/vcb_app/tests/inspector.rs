@@ -17,13 +17,13 @@ use eframe::egui::{
     self, DroppedFile, Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2,
     RawInput, Rect, Shape, TouchPhase, ViewportCommand,
 };
-use vcb_app::app::{App, Setup};
-use vcb_app::panels::Panels;
+use vcb_app::app::{App, Command, Setup};
 use vcb_app::panels::memory::MemoryPanel;
 use vcb_app::panels::optics::OpticsPanel;
 use vcb_app::panels::rail::RailPanel;
 use vcb_app::panels::reclock::ReclockPanel;
 use vcb_app::panels::strip::{self, Stage};
+use vcb_app::panels::{Block, Panels, Target};
 use vcb_app::{presets, theme};
 use vcb_core::preset::{Edge, FaultKind, RailBend, Resolution};
 use vcb_core::{Frame, Preset};
@@ -152,23 +152,30 @@ struct Window {
     time: f64,
 }
 
-/// Text painted in one pass: the text, where it starts, its centre, and whether it is visible.
+/// Text painted in one pass: the text, where it starts, its centre, its right edge, and whether it is visible.
 #[derive(Debug, Clone)]
 struct Painted {
     text: String,
     pos: Pos2,
     centre: Pos2,
+    right: f32,
     visible: bool,
 }
 
 impl Window {
+    /// The app with the small photo open.
     fn new() -> Self {
+        Self::opening(Some(photo()))
+    }
+
+    /// The app opening `path`, or with nothing in front of the lens.
+    fn opening(path: Option<PathBuf>) -> Self {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let app = App::with_setup(
             &cc,
             Setup {
-                path: Some(photo()),
+                path,
                 camera_dir: root().join("cameras"),
                 presets_dir: root().join("presets"),
                 screenshot: None,
@@ -184,7 +191,17 @@ impl Window {
 
     /// Runs one logic and ui pass with `events` and `dropped` files; returns what it painted.
     fn pass(&mut self, events: Vec<Event>, dropped: Vec<PathBuf>) -> (Vec<Painted>, Vec<String>) {
-        self.time += 0.1;
+        self.pass_after(0.1, events, dropped)
+    }
+
+    /// Runs one pass `seconds` after the last, as [`Window::pass`] does.
+    fn pass_after(
+        &mut self,
+        seconds: f64,
+        events: Vec<Event>,
+        dropped: Vec<PathBuf>,
+    ) -> (Vec<Painted>, Vec<String>) {
+        self.time += seconds;
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1400.0, 900.0))),
             time: Some(self.time),
@@ -293,6 +310,7 @@ fn collect(shape: &Shape, clip: Rect, out: &mut Vec<Painted>) {
                 text: text.galley.text().to_owned(),
                 pos: rect.min,
                 centre: rect.center(),
+                right: rect.max.x,
                 visible: clip.contains(rect.center()),
             });
         }
@@ -567,6 +585,65 @@ fn the_readout_panel_and_the_status_line_show_the_size_the_long_edge_leaves() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// The Power panel's title in the inspector, the highest "Power" right of [`INSPECTOR_LEFT`].
+fn power_title(painted: &[Painted]) -> Painted {
+    painted
+        .iter()
+        .filter(|shape| shape.visible && shape.text == "Power" && shape.pos.x > INSPECTOR_LEFT)
+        .min_by(|a, b| a.pos.y.total_cmp(&b.pos.y))
+        .unwrap_or_else(|| panic!("the Power panel's title shows: {:?}", on_screen(painted)))
+        .clone()
+}
+
+/// A click held while a file opens reaches the control it pressed, though the control moves.
+///
+/// Opening a file adds the readout's lines above the Power panel, so its die moves
+/// down while the button is held; the click is the die's all the same, as a person's
+/// click on a control is while a render or a file arrives.
+#[test]
+fn a_click_held_while_a_file_opens_reaches_the_control_it_pressed() {
+    let mut window = Window::opening(None);
+    window
+        .app
+        .command(&window.ctx, Command::Reveal(Target::Block(Block::Rail)));
+    let before = power_title(&window.settle());
+    assert!(window.app.preset().bend.rail.is_none());
+    // The die sits just right of the title, half a grid away.
+    let dice = egui::pos2(before.right + 4.0 + 9.0, before.centre.y);
+    let button = |pressed| Event::PointerButton {
+        pos: dice,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    // Each pass a millisecond after the last, so the held button stays a click.
+    window.pass_after(
+        0.001,
+        vec![Event::PointerMoved(dice), button(true)],
+        Vec::new(),
+    );
+    window.pass_after(0.001, Vec::new(), vec![photo()]);
+    let deadline = Instant::now() + Duration::from_mins(1);
+    let mut painted = Vec::new();
+    while !window.app.has_source() {
+        assert!(Instant::now() < deadline, "the dropped photo never opened");
+        std::thread::sleep(Duration::from_millis(2));
+        painted = window.pass_after(0.001, Vec::new(), Vec::new()).0;
+    }
+    let moved = power_title(&painted);
+    assert!(
+        moved.pos.y > before.pos.y + 10.0,
+        "the opened photo's readout moved the Power panel down: {:?} to {:?}",
+        before.pos,
+        moved.pos
+    );
+    window.pass_after(0.001, vec![button(false)], Vec::new());
+    assert!(
+        window.app.preset().bend.rail.is_some(),
+        "the held click rolled the rail in"
+    );
 }
 
 /// The strip's texts drawn `width` points wide for `preset`, row by row, left to right.

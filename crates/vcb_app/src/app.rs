@@ -2130,7 +2130,9 @@ impl App {
                 if target == Some(Target::Panel(PanelId::Power)) {
                     ui.scroll_to_cursor(Some(Align::TOP));
                 }
-                edit |= self.panels.rail.show(ui, bench, &base);
+                edit |= ui
+                    .push_id(PanelId::Power, |ui| self.panels.rail.show(ui, bench, &base))
+                    .inner;
                 ui.add_space(theme::GRID);
                 ui.separator();
                 ui.add_space(theme::GRID);
@@ -2143,7 +2145,11 @@ impl App {
                             .map(|hold| (hold.time_s, shown.moved.as_slice()))
                     }),
                 };
-                edit |= self.panels.drift.show(ui, bench, &take);
+                edit |= ui
+                    .push_id(PanelId::Drift, |ui| {
+                        self.panels.drift.show(ui, bench, &take)
+                    })
+                    .inner;
                 ui.add_space(theme::GRID * 2.0);
             });
         self.knobs = bench.take_drawn();
@@ -2371,6 +2377,11 @@ fn band_hover(band: Band) -> String {
 }
 
 /// Draws one inspector panel, scrolled into view if `target` asks for it, and a separator.
+///
+/// The panel's widgets take their ids under the panel's own, so a line that comes or
+/// goes in a panel above, such as a readout that a render or an opened file brings,
+/// changes no id below it, and a click pressed before it and released after it still
+/// reaches the control it pressed.
 fn section(
     ui: &mut Ui,
     target: Option<Target>,
@@ -2380,7 +2391,7 @@ fn section(
     if target == Some(Target::Panel(id)) {
         ui.scroll_to_cursor(Some(Align::TOP));
     }
-    let edit = show(ui);
+    let edit = ui.push_id(id, show).inner;
     ui.add_space(theme::GRID);
     ui.separator();
     ui.add_space(theme::GRID);

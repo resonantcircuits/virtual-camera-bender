@@ -91,7 +91,7 @@ impl ReadoutPanel {
     /// Draws the readout controls for `preset` on `camera`.
     ///
     /// `timing` is the derived readout, if valid; `running` the number of frames the
-    /// full render's simulator has run since power-on, if it has run.
+    /// full render's simulator has run since power-on, `None` before its first.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -229,16 +229,18 @@ fn long_edge_px(shown: f64) -> u32 {
 }
 
 /// The hints under the controls: power-on age and the derived readout.
+///
+/// The power-on line is always there, at 0 frames until the first full render, so the
+/// panels below keep their place when that render arrives.
 fn derived(ui: &mut Ui, timing: Option<&Timing>, running: Option<u64>) {
-    if let Some(running) = running {
-        panels::hint(
-            ui,
-            &format!(
-                "The camera has run {running} frame{} since power-on; each render is the next frame",
-                if running == 1 { "" } else { "s" }
-            ),
-        );
-    }
+    let running = running.unwrap_or(0);
+    panels::hint(
+        ui,
+        &format!(
+            "The camera has run {running} frame{} since power-on; each render is the next frame",
+            if running == 1 { "" } else { "s" }
+        ),
+    );
     if let Some(timing) = timing {
         panels::hint(ui, &sensor_readout(timing));
         panels::hint(
