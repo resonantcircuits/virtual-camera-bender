@@ -57,6 +57,11 @@ carry from frame to frame; `--mode movie` switches to the line-skipped movie rea
 vcb render-video clip.mp4 bent.mp4 --preset presets/a520-div.toml --mode movie --start 2 --duration 5
 ```
 
+A preset's `[drift]` section keeps the bender's hands on the knobs during a video: each
+knob the preset sets wanders around its value on a smooth track (`wander_frac` of its
+working span, a new heading every `1 / speed_hz` seconds), and at `jog_hz` a jog flips
+one switch or moves one probe. Frame 0 is the preset itself, and a still ignores it.
+
 Render one image through several presets into a labelled contact sheet, with optional
 reference images appended as extra tiles:
 
@@ -70,6 +75,20 @@ period and frame rate of the virtual sensor:
 
 ```sh
 vcb inspect --preset presets/a520-hpf.toml --input samples/sample-01.jpg
+```
+
+Roll random cameras: each roll is a coherent set of bends with physical values drawn
+from their knobs' ranges under one severity (`gentle`, `broken`, `wrecked` or
+`explore`), written as an ordinary preset file named after the rolled camera, with a
+description of what it holds. `--family` keeps a roll to one stage (`optics`, `sensor`,
+`readout`, `afe`, `bus`, `clock`, `power`, `memory`, `processor`); `--from <preset>`
+with `--family` or `--section` re-rolls that part of an existing preset and keeps the
+rest. Without `--seed` the seed comes from the clock and is printed, so a run can be
+repeated:
+
+```sh
+vcb roll --out rolls --severity broken --count 8 --seed 42
+vcb sheet rolls.png --input samples/sample-01.jpg --long-edge 300 --preset rolls/*.toml
 ```
 
 `vcb presets` lists the preset files and their bends. Every rendering command and
@@ -136,8 +155,9 @@ a reassembled lens; the light leaking into the body; the sensor's temperature,
 substrate bias and damaged columns and photosites;
 the reset gate's missed and weak pulses; the serial link's bit errors; the loads on the
 rail; the replacement oscillator; the faulted address and data pins, the SDRAM's
-temperature and whether the compressed buffer sits in the bent chip. It reads like a
-schematic, and its header says what is wired and why.
+temperature and whether the compressed buffer sits in the bent chip; and, for a video,
+how the bender's hands move the knobs (`[drift]`). It reads like a schematic, and its
+header says what is wired and why.
 
 The presets, all of the A520 (`presets/a520-<name>.toml`):
 

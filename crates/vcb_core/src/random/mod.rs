@@ -22,6 +22,9 @@
 //! by its path in the preset file (`bend.rail.load_ma`): the knob's bounds and scale,
 //! the clean and destroyed ends, the default and the unit, or the settings with their
 //! weights. A roll never leaves a range, and the app's knobs read the same table.
+//! Each range also says how the bender's hands move its field during a video under
+//! the preset's `[drift]` ([`Motion`], see [`drift`](crate::drift)), and
+//! [`Ranges::drift`] holds the ranges of the `[drift]` section itself.
 //!
 //! **Sections and families.** The roller works in [`Section`]s, the preset's bend
 //! sections plus the processor's settings, grouped into [`Family`]s by the stage of
@@ -92,9 +95,9 @@ use crate::{Camera, Error, Preset};
 #[doc(inline)]
 pub use naming::{describe, file_stem, name};
 #[doc(inline)]
-pub use range::{Choice, Choices, Kind, Number, Range, Scale, Switch};
+pub use range::{Choice, Choices, Kind, Motion, Number, Range, Scale, Switch};
 #[doc(inline)]
-pub use table::Ranges;
+pub use table::{DriftRanges, Ranges};
 
 /// How badly a roll bends the camera: the span its latent severity is drawn from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

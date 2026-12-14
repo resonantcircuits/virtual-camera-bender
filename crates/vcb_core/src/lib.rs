@@ -24,7 +24,8 @@
 //! The [`Simulator`] owns the resolved parameters, the persistent analog state and
 //! all working buffers, and renders one [`Frame`] per call.
 //! [`random`] rolls coherent random presets from a seed, within the ranges of every
-//! bend's knobs.
+//! bend's knobs, and [`drift`] moves those knobs during a video as the bender's hands
+//! would.
 //!
 //! The crate performs no I/O, reads no clocks and draws no entropy: it takes buffers
 //! and a seed, so a given input, preset, seed and frame index always produce the same
@@ -57,6 +58,7 @@ pub mod camera;
 pub mod capture;
 pub mod codec;
 mod colour;
+pub mod drift;
 mod error;
 mod frame;
 pub mod isp;

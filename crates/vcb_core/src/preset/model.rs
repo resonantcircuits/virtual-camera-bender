@@ -1,7 +1,7 @@
 //! The preset: a camera reference plus readout mode, bends and overrides.
 
 use crate::Error;
-use crate::preset::{Bend, IspOverride, Readout, SceneInput, SensorOverride};
+use crate::preset::{Bend, Drift, IspOverride, Readout, SceneInput, SensorOverride};
 use crate::validate::{finite, fraction, non_negative, positive, within};
 
 /// Largest accepted scene headroom in multiples of reference white.
@@ -67,6 +67,14 @@ pub struct Preset {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub isp: Option<IspOverride>,
+    /// The bender's hands on the knobs during a video, `[drift]`.
+    ///
+    /// A still and frame 0 of a video are the preset itself; see [`drift`](crate::drift).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub drift: Option<Drift>,
 }
 
 impl Preset {
@@ -82,6 +90,7 @@ impl Preset {
             sensor: None,
             bend: Bend::default(),
             isp: None,
+            drift: None,
         }
     }
 
@@ -180,6 +189,9 @@ impl Preset {
         }
         if let Some(isp) = &self.isp {
             validate_isp(isp)?;
+        }
+        if let Some(drift) = &self.drift {
+            drift.validate()?;
         }
         Ok(())
     }

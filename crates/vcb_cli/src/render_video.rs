@@ -1,4 +1,7 @@
 //! `vcb render-video`: a video through one stateful simulator.
+//!
+//! The preset's `[drift]`, if any, moves its knobs before every frame, at the frame's
+//! time in the output video (`index / fps`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -125,8 +128,12 @@ pub(crate) fn run(args: &RenderVideoArgs) -> Result<()> {
     if crop {
         eprintln!("note: cropping {width}x{height} frames to {even_w}x{even_h} for the encoder");
     }
+    if let Some(drift) = simulator.preset().drift.filter(|drift| !drift.is_inert()) {
+        eprintln!("note: {}", crate::drift_summary(&drift));
+    }
+    let fps = args.fps.unwrap_or(reader.info().fps);
     let options = WriteOptions {
-        fps: args.fps.unwrap_or(reader.info().fps),
+        fps,
         crf: args.quality.unwrap_or(Quality::Balanced).crf(),
         codec,
     };
@@ -135,6 +142,9 @@ pub(crate) fn run(args: &RenderVideoArgs) -> Result<()> {
     let progress = Progress::new(reader.estimated_frames());
     let mut index = 0;
     while let Some(scene) = reader.next_frame()? {
+        simulator
+            .drift_to(index as f64 / fps)
+            .with_context(|| format!("cannot move the knobs for frame {index}"))?;
         let frame = simulator.frame(&scene, index);
         if crop {
             writer.write_frame(&frame_to_even(frame))?;

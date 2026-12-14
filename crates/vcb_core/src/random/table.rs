@@ -16,8 +16,8 @@ use crate::codec::Quality;
 use crate::isp::{AeMode, WbMode};
 use crate::math;
 use crate::preset::{
-    AddressFault, AfeBend, BusBend, ClockBend, DataFault, Edge, FaultKind, IspOverride, LeakBend,
-    MemoryBend, OpticsBend, RailBend, ReclockBend, ResetBend, SensorBend, SensorOverride,
+    AddressFault, AfeBend, BusBend, ClockBend, DataFault, Drift, Edge, FaultKind, IspOverride,
+    LeakBend, MemoryBend, OpticsBend, RailBend, ReclockBend, ResetBend, SensorBend, SensorOverride,
     SerialBend,
 };
 use crate::random::range::{Choice, Choices, Kind, Number, Range, Scale, Switch};
@@ -39,6 +39,33 @@ const PIN_SPREAD: f64 = 3.0;
 ///
 /// Small, so that any pin of the bank can turn up now and then.
 const PIN_FLOOR: f64 = 0.05;
+
+/// Why a soldered part holds still during a take.
+const SOLDERED: &str = "a component soldered into the bend, not a knob";
+
+/// Why the sensor's defects hold still.
+const DEFECTS: &str = "the unit's defects, fixed in the sensor";
+
+/// Why the scene's near-infrared estimate holds still.
+const NIR_ESTIMATE: &str = "how the scene's near infrared is estimated, not a part of the camera";
+
+/// Why the processor's settings hold still.
+const FIRMWARE: &str = "a setting of the processor's firmware, which no hand reaches during a take";
+
+/// The ranges of the `[drift]` section's fields: how far, how fast and how often the hands move.
+///
+/// The roller does not roll drift yet; the app's drift knobs read these bounds.
+/// `wander_frac` follows the severity like a bend's strength; `speed_hz` sets the
+/// motion's kind rather than its damage.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DriftRanges {
+    /// `[drift] wander_frac`, a fraction of each knob's working span.
+    pub wander_frac: Number,
+    /// `[drift] speed_hz`, in hertz.
+    pub speed_hz: Number,
+    /// `[drift] jog_hz`, in hertz.
+    pub jog_hz: Number,
+}
 
 /// The ranges of every field the roller reaches, for one camera.
 ///
@@ -64,6 +91,7 @@ const PIN_FLOOR: f64 = 0.05;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ranges {
     ranges: Vec<Range>,
+    drift: DriftRanges,
 }
 
 impl Ranges {
@@ -83,13 +111,22 @@ impl Ranges {
         serial(&mut Rows::new(&mut ranges, Section::Serial));
         leak(&mut Rows::new(&mut ranges, Section::Leak));
         processor(camera, &mut Rows::new(&mut ranges, Section::Processor));
-        Self { ranges }
+        Self {
+            ranges,
+            drift: drift(),
+        }
     }
 
     /// Returns the range of the field `key`, such as `"bend.rail.load_ma"`, if there is one.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&Range> {
         self.ranges.iter().find(|range| range.key() == key)
+    }
+
+    /// Returns the ranges of the `[drift]` section, which lies outside the roller's sections.
+    #[must_use]
+    pub fn drift(&self) -> &DriftRanges {
+        &self.drift
     }
 
     /// Returns every range, section by section in [`Section::ALL`]'s order.
@@ -198,6 +235,34 @@ impl<'a> Rows<'a> {
         };
         self.ranges
             .push(Range::new(key, self.section, "", Kind::Switch(switch)));
+    }
+
+    /// Fixes each field of `keys` in this section during a take, for `reason`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the section has no such field: the table names its own keys.
+    fn hold(&mut self, keys: &[&str], reason: &'static str) {
+        for key in keys {
+            let section = self.section;
+            self.ranges
+                .iter_mut()
+                .find(|range| range.section() == section && range.key() == *key)
+                .unwrap_or_else(|| panic!("the {section} section has no range {key:?}"))
+                .hold(reason);
+        }
+    }
+
+    /// Fixes every field of this section during a take, for `reason`.
+    fn hold_all(&mut self, reason: &'static str) {
+        let section = self.section;
+        for range in self
+            .ranges
+            .iter_mut()
+            .filter(|range| range.section() == section)
+        {
+            range.hold(reason);
+        }
     }
 }
 
@@ -391,6 +456,9 @@ fn bus(camera: &Camera, rows: &mut Rows<'_>) {
     let series = log([0.0, 100_000.0, 1.0], 80.0, 20.0, series_ohm);
     rows.number("bend.bus.series_ohm", "Ω", series);
     rows.switch("bend.bus.common_bus", common_bus, [0.03, 0.3]);
+    // The pot is the bend's knob and the DIP switches, selectors and jumper its switches;
+    // the capacitor and the patch resistors are soldered in.
+    rows.hold(&["bend.bus.cap_uf", "bend.bus.series_ohm"], SOLDERED);
 }
 
 fn clocks(camera: &Camera, rows: &mut Rows<'_>) {
@@ -583,6 +651,24 @@ fn optics(camera: &Camera, rows: &mut Rows<'_>) {
     for (key, offset) in axes.into_iter().zip(decentre_frac) {
         rows.number(key, "", linear(-1.0, 1.0, 0.25, 0.6, offset));
     }
+    // A finger slides the filter and presses the loose element off its axis.
+    rows.hold(
+        &[
+            "bend.optics.nir_weights[0]",
+            "bend.optics.nir_weights[1]",
+            "bend.optics.nir_weights[2]",
+            "bend.optics.foliage_nir",
+            "bend.optics.nir_scale",
+        ],
+        NIR_ESTIMATE,
+    );
+    rows.hold(
+        &[
+            "bend.optics.lateral_ca_frac[0]",
+            "bend.optics.lateral_ca_frac[1]",
+        ],
+        "the glass's colour error, a property of the lens",
+    );
 }
 
 fn sensor(camera: &Camera, rows: &mut Rows<'_>) {
@@ -648,6 +734,22 @@ fn sensor(camera: &Camera, rows: &mut Rows<'_>) {
         "bend.sensor.hot_clusters_per_mpix",
         per,
         density(2.0, 15.0, hot_clusters_per_mpix),
+    );
+    // The heat gun's distance and the bias pot move; the exposure is the photographer's.
+    rows.hold(
+        &["sensor.exposure_s"],
+        "the photographer's exposure setting, not a bend",
+    );
+    rows.hold(
+        &[
+            "bend.sensor.dead_columns_per_mpix",
+            "bend.sensor.hot_columns_per_mpix",
+            "bend.sensor.trap_columns_per_mpix",
+            "bend.sensor.trap_capacity_e",
+            "bend.sensor.dead_clusters_per_mpix",
+            "bend.sensor.hot_clusters_per_mpix",
+        ],
+        DEFECTS,
     );
 }
 
@@ -741,6 +843,15 @@ fn clock(camera: &Camera, rows: &mut Rows<'_>) {
     // A window wider than the slip holds the picture; under a pixel it lets go.
     let window = log([0.0, 1000.0, 0.1], 1.6, 0.6, hd_lock_px);
     rows.number("bend.clock.hd_lock_px", "px", window);
+    // The oscillator's trimmer moves; its part and the processor's window do not.
+    rows.hold(
+        &["bend.clock.ppm_per_v"],
+        "the oscillator part's supply sensitivity, a property of the part",
+    );
+    rows.hold(
+        &["bend.clock.hd_lock_px"],
+        "the processor's line-start window, set by its firmware",
+    );
 }
 
 /// The file's name of a fault kind.
@@ -872,6 +983,11 @@ fn memory(camera: &Camera, rows: &mut Rows<'_>) {
     // The roller turns it on only for a compressed-buffer contact of its own: with solid
     // faults or a hot chip the scan breaks from its first bytes and the frame is grey.
     rows.switch("bend.memory.reaches_jpeg", reaches_jpeg, [0.0, 0.0]);
+    // The probes slide between pins and rails, the contacts' pressure and the heat gun move.
+    rows.hold(
+        &["bend.memory.reaches_jpeg"],
+        "where the compressed buffer sits in the memory map, not a setting",
+    );
 }
 
 fn reset(rows: &mut Rows<'_>) {
@@ -944,6 +1060,17 @@ fn leak(rows: &mut Rows<'_>) {
         "bend.leak.nir",
         "× daylight",
         linear(0.0, 5.0, 1.0, 1.5, nir),
+    );
+    // A hand shading the gap changes how much light comes in and how far it spreads.
+    rows.hold(&["bend.leak.edge"], "where the body is open");
+    rows.hold(
+        &[
+            "bend.leak.colour[0]",
+            "bend.leak.colour[1]",
+            "bend.leak.colour[2]",
+            "bend.leak.nir",
+        ],
+        "the leaking light's spectrum, set by what it passes through",
     );
 }
 
@@ -1055,6 +1182,7 @@ fn processor(camera: &Camera, rows: &mut Rows<'_>) {
         ("normal", 0.4, 0.8),
     ];
     rows.choices("readout.jpeg", settings(&qualities, jpeg));
+    rows.hold_all(FIRMWARE);
 }
 
 /// The noise reduction and sharpening radii, which the roller leaves alone.
@@ -1072,5 +1200,25 @@ fn radii(camera: &Camera, rows: &mut Rows<'_>, presets: [Option<f64>; 3]) {
     for ((key, pixels, camera_value), preset) in fields.into_iter().zip(presets) {
         let default = preset.unwrap_or(camera_value);
         rows.number(key, "", fixed(0.0, pixels * pixel, Scale::Linear, default));
+    }
+}
+
+/// The ranges of the `[drift]` section.
+///
+/// A twentieth of a knob's working span is about where the hands start to show on the
+/// sample's pan; half of it sweeps a bend from barely there to nearly buried. Speeds run
+/// from a hand resting for minutes to a tremor; jogs from one in a long take to several
+/// a second.
+fn drift() -> DriftRanges {
+    let Drift {
+        wander_frac,
+        speed_hz,
+        jog_hz,
+    } = Drift::default();
+    let max = Drift::MAX_RATE_HZ;
+    DriftRanges {
+        wander_frac: linear(0.0, 1.0, 0.05, 0.5, wander_frac),
+        speed_hz: log([0.01, max, 0.01], 0.2, 3.0, speed_hz),
+        jog_hz: log([0.0, max, 0.001], 0.02, 1.0, jog_hz),
     }
 }

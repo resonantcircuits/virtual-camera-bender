@@ -31,7 +31,8 @@ whatever the bends did to the raw data), never from a lookup table or palette.
 ```
 
 `vcb_core` holds configuration, timing, the stages, the circuit solver, the image
-processor, the codec model and the roller of random presets (section 10); it takes a linear-light `Scene`, returns an 8-bit sRGB
+processor, the codec model, the roller of random presets (section 10) and the hands
+that move a preset's knobs during a video (section 11); it takes a linear-light `Scene`, returns an 8-bit sRGB
 `Frame`, and emits only `tracing` events. `vcb_io` owns every file and process: JPEG
 and PNG with EXIF orientation, raw frames piped through `ffmpeg`. `vcb_cli` loads
 camera and preset files, builds a `Simulator` and connects readers to writers. Both
@@ -798,6 +799,18 @@ a reset bus bend and a forgotten servo, or `Rebuilt`, so a caller such as the ap
 whether the next frame continues the sequence or starts it afresh. A rejected preset
 changes nothing.
 
+`Simulator::drift_to(time_s)` takes the same route for the preset's `[drift]`: before
+each frame of a video it applies the preset as the bender's hands hold it at the
+frame's time (section 11), keeping buffers and state as a turned knob does, and does
+nothing when the hands move nothing or the knobs are where the last call left them.
+`preset()` stays the preset as set and `held()` gives the one in effect; `set_preset`
+applies a new preset at time 0 of its own drift, and `set_scene_size` keeps the knobs
+where they are. The drift draws from three salts of its own on the preset's seed
+(`drift.track` for the tracks, `drift.jog.arrival` and `drift.jog.pick` for the jogs),
+and its values depend on the time alone, so a scrub or a reset and a restart at a frame
+hold the knobs where playing through holds them; the analog state carries across
+frames as it does without drift.
+
 The contract holds across platforms: Linux, macOS and Windows, x86_64 and aarch64,
 debug and release builds give the same bytes. Rust's `f32` and `f64` methods `exp`,
 `ln`, `powf`, `sin` and their kin call the platform's maths library, and their
@@ -921,6 +934,10 @@ about 105 °C, and a daylight frame at 1/125 s shows its first grain from about 
 The heat and the exposure trade against each other, the dark charge being the dark
 current times the exposure time: at the camera's exposure a daylight frame shows the
 heat from about 110 °C, and the glow wants a dark scene and a long exposure.
+Stage 23e: `[drift]`, the bender's hands during a video (section 11): `wander_frac`
+(0 to 1, default 0.1), how far each knob wanders either way as a fraction of its
+working span; `speed_hz` (above 0, at most 10, default 0.5), how often the hands take a
+new heading; `jog_hz` (0 to 10, default 0), the mean rate of jogs. A still ignores it.
 
 To add a camera, write a camera file with a confidence letter and citation per value
 and name it in a preset; the mosaic is one of the four Bayer phases, and the selector
@@ -940,7 +957,7 @@ Tests of the public API live in `crates/*/tests/`, one file per area (`math`, `n
 `simulator`, `interactive`, `servo`, `optics`, `power`, `capture`, `memory`,
 `milestone3_plumbing`, `sensor_bend`, `reset`, `stage19_plumbing`, `serial`, `leak`,
 `huffman`, `jpeg_buffer`, `jpeg_path`, `jpeg_quality`, `cfa_phase`, `lens`, `defects`,
-`stage22_plumbing`, `random`, `golden`, `io`, `video`, `cli`, and the app's
+`stage22_plumbing`, `random`, `drift`, `golden`, `io`, `video`, `cli`, and the app's
 panels, render worker, video, export and viewport); the `test-util` feature exposes internal state to them. They assert physical
 properties and invariants, never restated constants: a 1 kHz square injection crosses
 zero twice per cycle, equal drivers meet at half rail, the divider skips pixel-rate
@@ -962,7 +979,9 @@ of a flat colour, the scene meter and the exposure servo agree through a shifted
 mosaic, a white dot's red image moves out by its fraction at the corner and not at the
 centre at every sensor size without widening, a blocked register is dark from its
 defect to the edge under any light, a trap takes the shadows and spares the highlights,
-every bend replays identically from power-on.
+every bend replays identically from power-on, a knob under the bender's hand moves
+less than a few track points' worth from frame to frame and without a kink, and a jog
+moves one setting at a time.
 There is no random-input framework. Video tests generate clips with ffmpeg and skip
 without it.
 
@@ -1288,3 +1307,91 @@ the drift's slip outruns the line-start window and then shears, and the rail sho
 soft bands until a trough crosses the AFE's lockout. A contact under the compressed
 buffer seldom hits a thumbnail's short scan, so card-rot rolls look clean in the
 gallery more often than at native size.
+
+**Motion.** Each range also says how the bender's hands move its field during a video
+(`Range::motion`, section 11): a number wanders, a setting or a switch jogs, unless the
+table holds it still with a reason (`Motion::Fixed`). Held still are the parts of the
+unit and its build: the sensor's defects, the bus bend's capacitor and patch resistors
+(soldered in, where the pot is the knob), the lens's lateral colour (the glass), the
+oscillator part's supply sensitivity and the processor's line-start window; the
+scene's near-infrared estimate (`nir_weights`, `foliage_nir`, `nir_scale`), which is no
+part of the camera; the leak's edge and its light's colour and spectrum (where the body
+is open and what the light passes through); where the compressed buffer sits
+(`reaches_jpeg`); the photographer's exposure; and every setting of the processor's
+firmware, `[isp]` and the JPEG quality. `Ranges::drift()` holds the ranges of the
+`[drift]` section's three fields, outside the twelve sections, since drift belongs to
+no stage of the camera: `wander_frac` 0 to 1 (clean 0.05, destroyed 0.5), `speed_hz`
+0.01 to 10 Hz on a logarithmic knob and `jog_hz` 0 to 10 Hz, also logarithmic. The
+roller does not roll drift: its sections and families are the camera's stages, and a
+roll for a video is stage 23f's.
+
+## 11. The bender's hands
+
+A still is one exposure with the knobs where the preset puts them. While a video
+records, the bender keeps a hand on the circuit: `[drift]` moves the knobs from frame to
+frame, and `vcb_core::drift` computes where. `Hands::new(camera, preset)` builds the
+hands once, with the camera's range table; `Hands::at(time_s)` returns the preset as
+the hands hold it that many seconds into the take, an ordinary preset that validates
+and resolves whenever the preset does; `drift::drifted` is the one-call form. The
+simulator applies it through its kept reconfiguration (`Simulator::drift_to`, section
+5), `vcb render-video` before every frame at `index / fps` of the output, and the app's
+play and export will in stage 23d. `vcb render` and every still ignore it.
+
+**What moves.** The range table decides (section 10): knobs wander, switches,
+selectors and probes jog, the rest holds still. Only what the preset sets moves: a
+section the preset does not set, a field it leaves to the camera (`None`), a knob at
+zero (no load, no rate, no offset: a part not fitted) and a logarithmic knob below its
+smallest step stay as they are, so drift never patches in a bend. A list of faults
+gives each fault's contact its own tracks.
+
+**The tracks.** A knob's track is a Catmull-Rom spline through points spaced
+`1 / speed_hz` seconds apart, each a hash (`noise::signed`) of the point's number, the
+fault's place in its list, the field's key and the preset's seed, scaled by 0.8 so the
+spline, whose basis sums in magnitude to at most 1.25, stays within ±1. It is smooth
+(its first derivative is continuous), zero-mean, band-limited (its motion lies mostly
+below `speed_hz`) and independent between fields, and it depends on the time alone:
+the same at 15 and 30 fps, after a scrub or a restart, and on every platform, since its
+logarithms and exponentials come from `vcb_core::math`. The knob moves `wander_frac`
+times the track times its working span on its own scale: from its clean end to its
+destroyed end, linearly, in the logarithm for a logarithmic knob, in the logarithm of
+the loss for the transfer efficiency. The working span, not the knob's whole travel,
+because some travels dwarf their looks: the oscillator's 9 to 54 MHz against a detune
+of a few parts per million, a 5 A load against the 70 to 140 mA where the rail's look
+lives. The value stays within the knob's bounds, widened to the preset's value where
+it lies outside them. Over the first `1 / speed_hz` seconds a smoothstep takes the hands
+from the preset onto the tracks, so time 0 is the preset bit for bit: frame 0 of a video
+renders the still's bytes, and the take starts where the user set the knobs.
+
+**The jogs.** Jogs arrive as a Poisson process of rate `jog_hz` in the video's time,
+from a stream of their own, the first after time 0; a jog's choices come from a stream
+of its number, so the jogs up to a time are the same whether played through or
+replayed from the start, which a scrub back does (playing forward replays each once).
+A jog picks one control the preset sets, evenly among those that can move, and moves
+it to another setting, weighted as the range table weighs the settings at the middle of
+the scale: a source pin's DIP switch flipped (never the last one off), the target, the
+gate function, the pot's node, the common-bus jumper, an oscillator's waveform, a
+memory fault's probe to a pin no fault of its list holds, a stuck pin between the rails
+(`low` and `high`; a bridge stays a bridge), or a bridge's other end. Each jog changes
+exactly one setting, on the camera's own pins, which the table lists. A jog that rewires
+the bus bend returns it to power-on, as on the running camera.
+
+**Steps.** Some bends step rather than grade, and drift crosses their thresholds as a
+hand would: the reclock holds until the oscillator's slip outruns the line-start window
+and then shears; the rail shows soft bands until a trough crosses the AFE's lockout,
+then bars and the processor's brownout; the HPF bend's bus reads the same bits until the
+pot passes about 70 Ω, where its source bus nears the latch threshold. On the pan of
+the sample in movie mode at `wander_frac = 0.15` and 1 Hz, `a520-loose-sync` holds and
+shears in other frames than without the hands, `a520-dying-battery` moves its lockout
+bars and brownout bands to other frames, `a520-brownout`'s breathing bands shift in
+level by a few percent, and `a520-hpf` renders the same bytes for 68 of 90 frames, then
+its blocks shift. Jogs are strong events: at 1 Hz `a520-div` becomes another bend
+within a second, so a long take wants them rare.
+
+**Cost.** `drift_to` resolves every stage's parameters again with buffers and state
+kept: about 3 µs a frame on the A520's native still and movie readouts, 67 µs with the
+bus bend, whose resolution computes its drivers and lines. `Hands::at` takes 0.2 to
+0.7 µs. What the moved values cost the frames themselves is the physics': a drifting
+SDRAM temperature recomputes its cells' masks every frame. A second of native movie
+(30 frames) took, fastest of five on a loaded Apple M2, 3.03 s without the hands and
+3.05 s with them for `a520-dying-battery`, 3.17 against 3.26 s for `a520-hot-board`
+and 3.63 against 3.75 s for `a520-hpf` (`cargo bench -p vcb_core --bench drift`).

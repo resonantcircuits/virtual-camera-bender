@@ -729,3 +729,383 @@ fn render_reproduces_the_golden_frames() {
         assert_eq!(format!("{hash:016x}"), golden.trim(), "{name}");
     }
 }
+
+/// An empty scratch directory named `name`.
+fn fresh_dir(name: &str) -> PathBuf {
+    let dir = scratch(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+/// The paths `vcb roll` printed, one per written file, in order.
+fn rolled_paths(stdout: &str) -> Vec<PathBuf> {
+    stdout
+        .lines()
+        .filter(|line| !line.starts_with("seed "))
+        .map(|line| PathBuf::from(line.split(" seed=").next().unwrap()))
+        .collect()
+}
+
+/// The one path of `paths`.
+fn only(paths: Vec<PathBuf>) -> PathBuf {
+    let [path] = <[PathBuf; 1]>::try_from(paths)
+        .unwrap_or_else(|paths| panic!("one file expected, got {paths:?}"));
+    path
+}
+
+/// Loads a preset file as every command does.
+fn load(path: &Path) -> Preset {
+    toml::from_str(&std::fs::read_to_string(path).unwrap())
+        .unwrap_or_else(|error| panic!("{} does not load: {error}", path.display()))
+}
+
+#[test]
+fn roll_writes_the_same_named_presets_for_the_same_seed() {
+    let camera: Camera = toml::from_str(&read_text("cameras/a520.toml")).unwrap();
+    let roll = |name: &str| {
+        let dir = fresh_dir(name);
+        let run = vcb(&[
+            "roll",
+            "--out",
+            path_arg(&dir),
+            "--seed",
+            "11",
+            "--count",
+            "6",
+            "--severity",
+            "broken",
+        ]);
+        assert!(run.status.success(), "stderr: {}", text(&run.stderr));
+        let stdout = text(&run.stdout);
+        assert!(stdout.starts_with("seed 11\n"), "{stdout}");
+        (dir, rolled_paths(&stdout))
+    };
+    let (first_dir, first) = roll("roll-first");
+    let (second_dir, second) = roll("roll-second");
+    assert_eq!(first.len(), 6, "{first:?}");
+    let names: Vec<_> = first.iter().map(|path| path.file_name().unwrap()).collect();
+    let unique: std::collections::BTreeSet<_> = names.iter().collect();
+    assert_eq!(
+        unique.len(),
+        6,
+        "names are unique within the run: {names:?}"
+    );
+    assert_eq!(
+        names,
+        second
+            .iter()
+            .map(|path| path.file_name().unwrap())
+            .collect::<Vec<_>>()
+    );
+    for (index, (a, b)) in first.iter().zip(&second).enumerate() {
+        assert!(a.starts_with(&first_dir) && b.starts_with(&second_dir));
+        assert_eq!(
+            std::fs::read(a).unwrap(),
+            std::fs::read(b).unwrap(),
+            "{} differs between two runs of the same seed",
+            a.display()
+        );
+        let preset = load(a);
+        preset.validate().unwrap();
+        assert_eq!(
+            preset.seed,
+            11 + index as u64,
+            "each roll takes the next seed"
+        );
+        let name = vcb_core::random::name(&preset).expect("a rolled name");
+        let stem = vcb_core::random::file_stem(&preset).unwrap();
+        assert_eq!(
+            a.file_stem().unwrap().to_str(),
+            Some(stem.as_str()),
+            "{name}"
+        );
+        // The preset resolves against the camera, as every command needs.
+        Timing::derive(&camera, &preset, 640, 480).unwrap();
+    }
+
+    // `vcb presets` and `vcb sheet` take the output as it is.
+    let listed = vcb(&["presets", "--dir", path_arg(&first_dir)]);
+    assert!(listed.status.success(), "stderr: {}", text(&listed.stderr));
+    let listing = text(&listed.stdout);
+    assert_eq!(listing.lines().count(), 6, "{listing}");
+    assert!(!listing.contains("invalid"), "{listing}");
+    assert!(
+        listing.lines().all(|line| line.contains(" description=\"")),
+        "{listing}"
+    );
+    let input = gradient("roll-sheet-input.png", 96, 64);
+    let sheet = scratch("roll-sheet.png");
+    let mut args = vec![
+        "sheet".to_owned(),
+        path_arg(&sheet).to_owned(),
+        "--input".to_owned(),
+        path_arg(&input).to_owned(),
+        "--long-edge".to_owned(),
+        "48".to_owned(),
+        "--preset".to_owned(),
+    ];
+    args.extend(first.iter().map(|path| path_arg(path).to_owned()));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let run = vcb(&args);
+    assert!(run.status.success(), "stderr: {}", text(&run.stderr));
+    let tiles = text(&run.stdout)
+        .lines()
+        .filter(|line| line.starts_with("tile"))
+        .count();
+    assert_eq!(tiles, 6);
+}
+
+#[test]
+fn roll_never_overwrites_a_different_preset_of_the_same_name() {
+    let dir = fresh_dir("roll-kept");
+    let args = [
+        "roll",
+        "--out",
+        path_arg(&dir),
+        "--seed",
+        "5",
+        "--severity",
+        "gentle",
+    ];
+    let first = vcb(&args);
+    assert!(first.status.success(), "stderr: {}", text(&first.stderr));
+    let path = only(rolled_paths(&text(&first.stdout)));
+    // The same roll again writes the same file in place.
+    let again = vcb(&args);
+    assert_eq!(
+        rolled_paths(&text(&again.stdout)),
+        std::slice::from_ref(&path)
+    );
+    // An edited preset of that name is kept, and the roll takes a suffix.
+    let edited = format!(
+        "{}\n# kept by hand\n",
+        std::fs::read_to_string(&path).unwrap()
+    );
+    std::fs::write(&path, &edited).unwrap();
+    let third = vcb(&args);
+    assert!(third.status.success(), "stderr: {}", text(&third.stderr));
+    let suffixed = only(rolled_paths(&text(&third.stdout)));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+    let stem = path.file_stem().unwrap().to_str().unwrap();
+    assert_eq!(
+        suffixed.file_name().unwrap().to_str().unwrap(),
+        format!("{stem}-2.toml")
+    );
+}
+
+#[test]
+fn roll_draws_a_seed_from_the_clock_and_prints_it() {
+    let dir = fresh_dir("roll-clock");
+    let run = vcb(&["roll", "--out", path_arg(&dir), "--family", "power"]);
+    assert!(run.status.success(), "stderr: {}", text(&run.stderr));
+    let stdout = text(&run.stdout);
+    let seed = stdout
+        .strip_prefix("seed ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("the seed comes first: {stdout}"));
+    assert!(
+        stdout.contains(&format!("repeat this run with --seed {seed}")),
+        "{stdout}"
+    );
+    let path = only(rolled_paths(&stdout));
+    let preset = load(&path);
+    assert_eq!(
+        preset.bend.sections(),
+        ["rail"],
+        "a power roll holds the rail"
+    );
+    let repeat = fresh_dir("roll-clock-repeat");
+    let run = vcb(&[
+        "roll",
+        "--out",
+        path_arg(&repeat),
+        "--family",
+        "power",
+        "--seed",
+        seed,
+    ]);
+    let again = only(rolled_paths(&text(&run.stdout)));
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        std::fs::read(&again).unwrap()
+    );
+}
+
+#[test]
+fn roll_from_a_preset_rebuilds_one_section_and_keeps_the_rest() {
+    let source = load(&root().join("presets/a520-dying-battery.toml"));
+    let dir = fresh_dir("roll-section");
+    let run = vcb(&[
+        "roll",
+        "--out",
+        path_arg(&dir),
+        "--from",
+        "presets/a520-dying-battery.toml",
+        "--section",
+        "rail",
+        "--severity",
+        "wrecked",
+        "--seed",
+        "3",
+        "--count",
+        "3",
+    ]);
+    assert!(run.status.success(), "stderr: {}", text(&run.stderr));
+    let paths = rolled_paths(&text(&run.stdout));
+    assert_eq!(paths.len(), 3);
+    for (path, seed) in paths.iter().zip(3..) {
+        assert_eq!(
+            path.file_name().unwrap().to_str().unwrap(),
+            format!("a520-dying-battery-rail-{seed}.toml")
+        );
+        let rolled = load(path);
+        rolled.validate().unwrap();
+        assert_ne!(
+            rolled.bend.rail, source.bend.rail,
+            "the rail is rolled anew"
+        );
+        // Everything but the rail and the description stays the source's, its noise seed included.
+        let mut rest = rolled.clone();
+        rest.bend.rail = source.bend.rail;
+        rest.description.clone_from(&source.description);
+        assert_eq!(rest, source, "{}", path.display());
+        let description = rolled.description.as_deref().unwrap();
+        assert!(
+            description.starts_with("a520-dying-battery: ") && description.contains("rail"),
+            "{description}"
+        );
+    }
+
+    let family = vcb(&[
+        "roll",
+        "--out",
+        path_arg(&dir),
+        "--from",
+        "presets/a520-hpf.toml",
+        "--family",
+        "memory",
+        "--seed",
+        "8",
+    ]);
+    assert!(family.status.success(), "stderr: {}", text(&family.stderr));
+    let path = only(rolled_paths(&text(&family.stdout)));
+    let hpf = load(&root().join("presets/a520-hpf.toml"));
+    let rolled = load(&path);
+    assert!(rolled.bend.memory.is_some());
+    assert_eq!(rolled.bend.bus, hpf.bend.bus);
+    assert_eq!(rolled.seed, hpf.seed);
+}
+
+#[test]
+fn roll_explains_unknown_families_bands_and_missing_parts() {
+    let dir = fresh_dir("roll-refused");
+    let refused = |args: &[&str], needles: &[&str]| {
+        let mut all = vec!["roll", "--out", path_arg(&dir)];
+        all.extend(args);
+        let run = vcb(&all);
+        assert!(!run.status.success(), "{args:?} should fail");
+        let stderr = text(&run.stderr);
+        for needle in needles {
+            assert!(
+                stderr.contains(needle),
+                "{args:?}: missing {needle:?} in {stderr}"
+            );
+        }
+    };
+    refused(&["--family", "lens"], &["lens", "optics", "processor"]);
+    refused(&["--severity", "hard"], &["hard", "gentle", "explore"]);
+    refused(&["--section", "rail"], &["--from"]);
+    refused(
+        &["--from", "presets/a520-hpf.toml"],
+        &["--family", "--section"],
+    );
+    refused(
+        &["--from", "presets/a520-hpf.toml", "--section", "lens"],
+        &["lens", "processor"],
+    );
+    refused(&["--count", "0"], &["--count"]);
+    assert!(
+        std::fs::read_dir(&dir).map_or(true, |mut entries| entries.next().is_none()),
+        "a refused roll writes nothing"
+    );
+}
+
+/// Every frame of a video, decoded.
+fn decoded(path: &Path) -> Vec<vcb_core::Scene> {
+    let mut reader =
+        vcb_io::video::VideoReader::open(path, vcb_io::video::ReadOptions::default()).unwrap();
+    let mut frames = Vec::new();
+    while let Some(frame) = reader.next_frame().unwrap() {
+        frames.push(frame);
+    }
+    frames
+}
+
+/// A copy of a shipped preset with `drift` appended, written to the scratch directory.
+fn drifting(preset: &str, name: &str, drift: &str) -> PathBuf {
+    let path = scratch(name);
+    let text = format!(
+        "{}\n[drift]\n{drift}\n",
+        read_text(&format!("presets/{preset}.toml"))
+    );
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+#[test]
+fn render_video_moves_the_knobs_of_a_drifting_preset() {
+    let Some(clip) = clip() else { return };
+    let render = |preset: &Path, name: &str| {
+        let output = scratch(name);
+        let _ = std::fs::remove_file(&output);
+        let run = vcb(&[
+            "render-video",
+            path_arg(clip),
+            path_arg(&output),
+            "--preset",
+            path_arg(preset),
+            "--long-edge",
+            "160",
+            "--duration",
+            "1",
+        ]);
+        assert!(run.status.success(), "stderr: {}", text(&run.stderr));
+        (decoded(&output), text(&run.stderr))
+    };
+    let plain = render(
+        &root().join("presets/a520-brownout.toml"),
+        "clip-brownout.mp4",
+    );
+    let inert = drifting(
+        "a520-brownout",
+        "brownout-inert.toml",
+        "wander_frac = 0.0\njog_hz = 0.0",
+    );
+    let still = render(&inert, "clip-brownout-inert.mp4");
+    assert_eq!(still.0, plain.0, "hands that move nothing change no frame");
+    assert!(!still.1.contains("note: the knobs"), "{}", still.1);
+    let moving = drifting(
+        "a520-brownout",
+        "brownout-drift.toml",
+        "wander_frac = 0.6\nspeed_hz = 4.0",
+    );
+    let drifted = render(&moving, "clip-brownout-drift.mp4");
+    assert!(
+        drifted
+            .1
+            .contains("note: the knobs wander 60 % of their span"),
+        "{}",
+        drifted.1
+    );
+    assert_eq!(drifted.0.len(), plain.0.len());
+    assert_ne!(drifted.0.last(), plain.0.last(), "the hands move the rail");
+
+    let inspect = vcb(&["inspect", "--preset", path_arg(&moving)]);
+    assert!(
+        text(&inspect.stdout).contains(
+            "drift         the knobs wander 60 % of their span, a new heading every 0.25 s; no jogs"
+        ),
+        "{}",
+        text(&inspect.stdout)
+    );
+}

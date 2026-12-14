@@ -2,8 +2,9 @@
 //!
 //! A [`Preset`](crate::Preset) references a camera by name, says in one line what it
 //! does, picks a readout mode and resolution, optionally sets the exposure time,
-//! declares the circuit bends patched into the camera, and optionally overrides
-//! image-processor settings. Only `camera` is required; every other section defaults
+//! declares the circuit bends patched into the camera, optionally overrides
+//! image-processor settings, and optionally keeps the bender's hands on the knobs
+//! during a video (`[drift]`). Only `camera` is required; every other section defaults
 //! to the unmodified camera in still mode at the camera's native resolution:
 //!
 //! ```toml
@@ -60,12 +61,17 @@
 //! [bend.leak]
 //! edge = "left"               # or "right", "top", "bottom"
 //! radiance = 0.5              # light let in behind the lens
+//! [drift]
+//! wander_frac = 0.1           # during a video the knobs wander a tenth of their span
+//! speed_hz = 0.5
+//! jog_hz = 0.05               # and a switch flips every 20 s or so
 //! ```
 //!
 //! The structs hold the file's values as written; each stage resolves the sections it
 //! consumes into its own `Params`.
 
 mod clock;
+mod drift;
 mod leak;
 mod memory;
 pub(crate) mod model;
@@ -86,6 +92,8 @@ use crate::isp::{AeMode, WbMode};
 
 #[doc(inline)]
 pub use clock::ReclockBend;
+#[doc(inline)]
+pub use drift::Drift;
 #[doc(inline)]
 pub use leak::{Edge, LeakBend};
 #[doc(inline)]
