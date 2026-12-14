@@ -1083,6 +1083,7 @@ fn rolled_hands_validate_and_lie_within_their_ranges() {
 fn rolled_hands_wander_further_the_worse_the_band_and_jog_rarely() {
     let rolls = 400;
     let mut wander = Vec::new();
+    let mut speed = Vec::new();
     let mut jogging = Vec::new();
     for band in BANDS {
         let hands: Vec<_> = (1..=rolls)
@@ -1098,16 +1099,28 @@ fn rolled_hands_wander_further_the_worse_the_band_and_jog_rarely() {
         // A jog turns a bend into another, so even a wrecked camera's come seconds apart.
         let fastest = jogs.iter().copied().fold(0.0, f64::max);
         assert!(fastest <= 0.2, "{band}: a jog every {} s", 1.0 / fastest);
-        // The speed sets the kind of motion, not the damage: it spreads over its range.
+        // A gentle hand rests on a knob, a wrecked one fidgets; none trembles fast enough
+        // to flip a stepping bend every few frames.
         let speeds: BTreeSet<u64> = hands
             .iter()
             .map(|hands| (hands.speed_hz * 100.0).round() as u64)
             .collect();
-        assert!(speeds.len() > 20, "{band}: speeds {speeds:?}");
+        assert!(speeds.len() > 5, "{band}: speeds {speeds:?}");
+        let fastest = hands.iter().map(|hands| hands.speed_hz).fold(0.0, f64::max);
+        assert!(
+            fastest <= 2.0,
+            "{band}: a new heading every {} s",
+            1.0 / fastest
+        );
+        speed.push(hands.iter().map(|hands| hands.speed_hz).sum::<f64>() / rolls as f64);
     }
     assert!(
         wander.windows(2).all(|pair| pair[0] < pair[1]),
         "the wander grows from gentle to wrecked: {wander:?}"
+    );
+    assert!(
+        speed.windows(2).all(|pair| pair[0] < pair[1]),
+        "the hands grow quicker from gentle to wrecked: {speed:?}"
     );
     assert!(
         jogging.windows(2).all(|pair| pair[0] < pair[1]),

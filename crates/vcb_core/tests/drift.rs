@@ -919,4 +919,4 @@ fn drifted_presets_have_the_same_bytes_on_every_platform() {
 }
 
 /// The FNV-1a hash of the TOML of the full preset drifted to four times.
-const PINNED_DRIFT: u64 = 0xd673_7409_9593_ede3;
+const PINNED_DRIFT: u64 = 0x48b0_9617_e335_90b8;

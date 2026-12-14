@@ -608,6 +608,13 @@ fn afe(rows: &mut Rows<'_>) {
         linear(0.0, 32.0, 4.0, 16.0, cds_lag_px),
     );
     rows.number("bend.afe.cds_mix", "", linear(0.0, 1.0, 0.4, 0.9, cds_mix));
+    // The lag is a capacitor on the clamp's timing line, read in whole pixel periods: a
+    // hand on it would click the reset sample between the mosaic's colours, the frame
+    // flooding green and back, a strobe rather than a drift. The mix is the knob.
+    rows.hold(
+        &["bend.afe.cds_lag_px"],
+        "a capacitor on the clamp's timing line, read in whole pixel periods",
+    );
 }
 
 fn optics(camera: &Camera, rows: &mut Rows<'_>) {
@@ -1250,8 +1257,8 @@ pub(crate) fn drift() -> DriftRanges {
     } = Drift::default();
     let max = Drift::MAX_RATE_HZ;
     DriftRanges {
-        wander_frac: linear(0.0, 1.0, 0.05, 0.5, wander_frac),
-        speed_hz: log([0.01, max, 0.01], 0.2, 3.0, speed_hz),
+        wander_frac: linear(0.0, 1.0, 0.05, 0.65, wander_frac),
+        speed_hz: log([0.01, max, 0.01], 0.2, 1.5, speed_hz),
         jog_hz: log([0.0, max, 0.001], 0.02, 1.0, jog_hz),
     }
 }
