@@ -1102,7 +1102,7 @@ carrier against the pixel clock with gain modulation and phase skew),
 `a520-reset-ghost` (the CDS sampling late), `a520-a540-melt` (transfer loss and V
 stalls), `a520-a530-warp` (H register glitches).
 
-### Stage 22 (proposed, for approval): the small models the audit ranks first
+### Stage 22 (approved by the user, 2026-12-14): the small models the audit ranks first
 
 `[readout] jpeg` quality override; `[isp] cfa_phase`, the processor demosaicing at
 the wrong mosaic phase; `[lens] lateral_ca_frac` with a `[bend.optics]` decentring
@@ -1241,3 +1241,45 @@ while native is selected), `--long-edge` on every CLI command, `inspect` printin
 resulting sensor size; a full render within 720 px needs no preview. Gates green: 51
 suites, 576 tests. Work is paused here at the user's request; the rest of stage 22
 and milestone 6 wait for the user's word.
+
+### Stage 22p, 22b to 22d and the fix round (2026-12-14)
+
+The user approved the rest of stage 22 and asked for milestone 6 after it, with the
+orchestrator and Opus agents as before. Since 2026-12-14 the Rust version is `main`;
+the JavaScript version is the branch `legacy-js` (tag `v0.1.0-js`), and the hosted
+web app follows that branch. Work runs on the Mac; `rust-toolchain.toml` pins the
+toolchain of the gates (1.99.1), since the Mac's and the Linux VM's clippy disagreed.
+
+- **22p, the same bytes on every platform.** The goldens were made on Linux and one
+  failed on the Mac by a level in one block: std's transcendental float methods call
+  the platform's maths library. All such maths now goes through `vcb_core::math`
+  (the pure-Rust `libm`, a fixed-order `powi`, an own `cos_turns` for the Gaussian
+  draw), clippy's `disallowed-methods` rejects the std methods, and the render path
+  was audited for other divergence. Verified: the same goldens pass on macOS aarch64,
+  Linux x86_64 and Windows x86_64.
+- **22b, the four models in the core.** `[readout] jpeg`; `[isp] cfa_phase`;
+  `[lens] lateral_ca_frac` in the camera (0 for the A520, no measured figure) with
+  `[bend.optics] lateral_ca_frac` and `decentre_frac`; `[bend.sensor]` dead, hot and
+  trapping columns and dead and hot clusters, placed on the native sensor from the
+  unit seed. Defects went into `[bend.sensor]`, not the camera's `[sensor]`, so a
+  preset can set them and the roller can roll them.
+- **22c, the fix round.** The transfer-loss trail and `cds_lag_px` count the camera's
+  own rows and pixel periods, so a small sensor shows what the native one shows;
+  `[bend.afe.gain_mod] phase_skew`. The light at the clean camera's far edge is the
+  camera's own transfer loss developed by the daylight gains (about 2 % red, 1 % blue
+  on a flat field), documented, not a defect. The hot presets' movie frames hold.
+- **22d, panels, the presets `a520-zipper`, `a520-broken-panel`, `a520-tourist`,
+  goldens and the guide** for the 22b models: one agent, parallel with stage 23a.
+
+### Status (2026-12-14)
+
+Stages 22p, 22b and 22c are complete, merged and pushed on `main`; gates green on the
+Mac, 57 suites and 624 tests. Stage 22d and stage 23a are in progress. Known limits
+recorded by the fix round, not scheduled: the thumbnails of `a520-card-rot` and
+`a520-strip-repeat` (the compressed buffer) and of `a520-carrier-clash` (a carrier
+near the pixel clock aliases on a small sensor) differ from the native look; hot
+photosites are hashed per virtual photosite and thin out on small sensors, where the
+new defects keep their count; `a520-loose-sync` holds the picture less often in movie
+mode than its notes say (not traced). Open for the user: the camera's `cte`, 0.99999,
+is the datasheet's worst case and sets the size of the clean camera's edge tint; the
+vertical roll and the post stage's two candidates remain undecided.
