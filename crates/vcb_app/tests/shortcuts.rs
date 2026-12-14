@@ -21,6 +21,9 @@ fn every_shortcut_maps_to_its_action() {
         (Key::ArrowRight, Modifiers::NONE, Action::NextFrame),
         (Key::P, Modifiers::NONE, Action::Play),
         (Key::G, Modifiers::NONE, Action::Gallery),
+        (Key::N, Modifiers::NONE, Action::NewCamera),
+        (Key::Z, Modifiers::COMMAND, Action::Back),
+        (Key::Z, COMMAND_SHIFT, Action::Forward),
     ];
     for (key, modifiers, action) in table {
         assert_eq!(
@@ -45,6 +48,13 @@ fn single_keys_wait_while_a_field_has_the_keyboard() {
         Some(Action::SavePreset),
         "command shortcuts work while typing"
     );
+    assert_eq!(shortcuts::action(Key::N, Modifiers::NONE, false), None);
+    assert_eq!(
+        shortcuts::action(Key::Z, Modifiers::COMMAND, false),
+        None,
+        "a text field keeps its own undo"
+    );
+    assert_eq!(shortcuts::action(Key::Z, COMMAND_SHIFT, false), None);
 }
 
 #[test]

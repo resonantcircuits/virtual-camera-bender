@@ -27,7 +27,7 @@
 //! the defects into the same section: blocked, leaking and trapping vertical registers
 //! (dead, hot and trap columns) and clusters of dead and hot photosites, each a density
 //! per megapixel of the native sensor on a logarithmic knob, and the traps' capacity in
-//! electrons, dimmed at the core's 500 until moved. A readout counts the defects the
+//! electrons, dimmed at the core's default until moved. A readout counts the defects the
 //! densities place on this unit's native sensor, hashed from its `unit_seed`. The two
 //! switches share the section, each writing only its own fields, and the panel keeps
 //! the defects while the array is intact.
@@ -48,37 +48,35 @@ use vcb_core::preset::{Edge, LeakBend, Mode, SensorBend, SensorOverride};
 use vcb_core::sensor::{ColumnKind, SiteKind};
 use vcb_core::{Camera, Preset, Timing, math};
 
-use crate::panels::{self, Edit, Knob, Scale};
+use crate::panels::{self, Bench, Block, Dial, Edit, Scale};
 use crate::theme;
 
-/// The exposure knob: 0.1 ms to 1 s, logarithmic, stored in seconds.
-pub const EXPOSURE: Knob = Knob::log(0.1..=1000.0, 0.1, " ms").scaled(Scale::Times(1e3));
+/// The exposure knob: logarithmic, stored in seconds, shown in milliseconds.
+pub const EXPOSURE: Dial = Dial::new("sensor.exposure_s").shown(Scale::Times(1e3), " ms");
 
-/// The temperature knob: freeze spray at -20 °C to a heat gun at 120 °C, in whole degrees.
-pub const TEMPERATURE: Knob = Knob::linear(-20.0..=120.0, " °C", 0);
+/// The temperature knob: freeze spray to a heat gun, in whole degrees.
+pub const TEMPERATURE: Dial = Dial::new("bend.sensor.temperature_c").decimals(0);
 
-/// How far the substrate-bias knob turns either way from the camera's nominal bias, in volts.
-pub const BIAS_SPAN_V: f64 = 4.0;
+/// The substrate-bias knob: either way of the camera's nominal bias, to a hundredth of a volt.
+pub const BIAS: Dial = Dial::new("bend.sensor.substrate_v").decimals(2);
 
 /// The temperature of a fresh sensor bend: a heat gun on the sensor, in degrees Celsius.
 pub const DEFAULT_TEMPERATURE_C: f64 = 70.0;
 
-/// The defect density knobs: none, then 0.1 to 100 per megapixel of the native sensor, logarithmic.
+/// The defect density knobs, per megapixel of the native sensor: none, then logarithmic.
 ///
-/// The core's range; on the A520's 3.9 MP a density of 1 places about four defects of
-/// its kind, and 100 every sixth column.
-pub const DENSITY: Knob = Knob::log(0.0..=100.0, 0.1, " per MP").zero_reads("none");
+/// On the A520's 3.9 MP a density of 1 places about four defects of its kind, and 100
+/// every sixth column.
+const fn density(key: &'static str) -> Dial {
+    Dial::new(key).unit(" per MP").zero_reads("none")
+}
 
-/// The trap capacity knob: 10 to 150 000 electrons, logarithmic.
+/// The trap capacity knob: electrons, logarithmic, dimmed at the core's default.
 ///
 /// From a trap that only a deep shadow feels to the core's limit, eight of the A520's
-/// full wells.
-pub const TRAP_CAPACITY: Knob = Knob::log(10.0..=150_000.0, 10.0, " e");
-
-/// A trap's capacity while the preset leaves it out, in electrons: the core's default.
-///
-/// 4 % of reference white's charge at the nominal exposure on the A520.
-pub const DEFAULT_TRAP_CAPACITY_E: f64 = 500.0;
+/// full wells; the core's default is 4 % of reference white's charge at the nominal
+/// exposure on the A520.
+pub const TRAP_CAPACITY: Dial = Dial::new("bend.sensor.trap_capacity_e");
 
 /// The densities of a fresh damaged array, per megapixel of the native sensor.
 ///
@@ -125,7 +123,7 @@ const DEFECTS: [(&str, Density, &str); 5] = [
 ];
 
 /// The tooltip of the trap capacity.
-const TRAP_CAPACITY_HOVER: &str = "Electrons a trap takes from each packet, the unit's traps spread from half to twice it: a packet below it loses most of its charge there, one far above it hardly shows; the core's 500 e, 4 % of reference white, shown dimmed";
+const TRAP_CAPACITY_HOVER: &str = "Electrons a trap takes from each packet, the unit's traps spread from half to twice it: a packet below it loses most of its charge there, one far above it hardly shows; the core's default shown dimmed, 4 % of reference white's charge on the A520";
 
 /// A defect density of `[bend.sensor]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +141,18 @@ enum Density {
 }
 
 impl Density {
+    /// The density's knob.
+    #[must_use]
+    const fn dial(self) -> Dial {
+        match self {
+            Self::DeadColumns => density("bend.sensor.dead_columns_per_mpix"),
+            Self::HotColumns => density("bend.sensor.hot_columns_per_mpix"),
+            Self::TrapColumns => density("bend.sensor.trap_columns_per_mpix"),
+            Self::DeadClusters => density("bend.sensor.dead_clusters_per_mpix"),
+            Self::HotClusters => density("bend.sensor.hot_clusters_per_mpix"),
+        }
+    }
+
     /// The section's field of the density.
     fn slot(self, bend: &mut SensorBend) -> &mut f64 {
         match self {
@@ -155,22 +165,46 @@ impl Density {
     }
 }
 
-/// The leak's radiance knob: a hundredth to ten times reference white, logarithmic.
-pub const RADIANCE: Knob = Knob::log(0.01..=10.0, 0.01, " × white");
+/// The leak's radiance knob: multiples of reference white, logarithmic.
+pub const RADIANCE: Dial = Dial::new("bend.leak.radiance");
 
-/// The spread knob of a leak from the left or right: 1 to 200 % of the frame's width, logarithmic.
-pub const SPREAD_WIDTH: Knob =
-    Knob::log(1.0..=200.0, 1.0, " % of width").scaled(Scale::Times(100.0));
+/// The spread knob of a leak from the left or right: percent of the frame's width, logarithmic.
+pub const SPREAD_WIDTH: Dial =
+    Dial::new("bend.leak.spread_frac").shown(Scale::Times(100.0), " % of width");
 
-/// The spread knob of a leak from the top or bottom: 1 to 200 % of the frame's height, logarithmic.
-pub const SPREAD_HEIGHT: Knob =
-    Knob::log(1.0..=200.0, 1.0, " % of height").scaled(Scale::Times(100.0));
+/// The spread knob of a leak from the top or bottom: percent of the frame's height, logarithmic.
+pub const SPREAD_HEIGHT: Dial =
+    Dial::new("bend.leak.spread_frac").shown(Scale::Times(100.0), " % of height");
 
-/// The knob of each of the leak's colour channels: 0 to twice white's, linear.
-pub const COLOUR: Knob = Knob::linear(0.0..=2.0, " × white", 2);
+/// The knobs of the leak's colour channels, red, green and blue: multiples of white's, linear.
+pub const COLOUR: [Dial; 3] = [
+    Dial::new("bend.leak.colour[0]").decimals(2),
+    Dial::new("bend.leak.colour[1]").decimals(2),
+    Dial::new("bend.leak.colour[2]").decimals(2),
+];
 
-/// The leak's near-infrared knob: 0 to five times daylight's share, linear.
-pub const NIR: Knob = Knob::linear(0.0..=5.0, " × daylight", 2);
+/// The leak's near-infrared knob: multiples of daylight's share, linear.
+pub const NIR: Dial = Dial::new("bend.leak.nir").decimals(2);
+
+/// Every knob of the sensor panel and its three blocks.
+pub const DIALS: [Dial; 16] = [
+    EXPOSURE,
+    TEMPERATURE,
+    BIAS,
+    Density::DeadColumns.dial(),
+    Density::HotColumns.dial(),
+    Density::TrapColumns.dial(),
+    Density::DeadClusters.dial(),
+    Density::HotClusters.dial(),
+    TRAP_CAPACITY,
+    RADIANCE,
+    SPREAD_WIDTH,
+    SPREAD_HEIGHT,
+    COLOUR[0],
+    COLOUR[1],
+    COLOUR[2],
+    NIR,
+];
 
 /// The edge choices in panel order, each read as the preset writes it.
 pub const EDGES: [(Edge, &str); 4] = [
@@ -204,17 +238,6 @@ const CHANNELS: [(&str, usize, &str); 3] = [
         "The leak's blue in linear sRGB relative to white's, 1 for daylight; red plastic passes almost none",
     ),
 ];
-
-/// The substrate-bias knob for `camera`: nominal ± [`BIAS_SPAN_V`], to a hundredth of a volt.
-#[must_use]
-pub fn bias_knob(camera: &Camera) -> Knob {
-    let nominal = camera.sensor.substrate_v;
-    Knob::linear(
-        (nominal - BIAS_SPAN_V).max(0.0)..=nominal + BIAS_SPAN_V,
-        " V",
-        2,
-    )
-}
 
 /// The preset's exposure override, if it sets one.
 #[must_use]
@@ -254,7 +277,7 @@ pub fn integration_s(camera: &Camera, preset: &Preset, mode: Mode) -> f64 {
 }
 
 /// Draws the sensor controls for `preset` on `camera`.
-pub fn show(ui: &mut Ui, preset: &mut Preset, camera: &Camera) -> Edit {
+pub fn show(ui: &mut Ui, bench: &mut Bench<'_>, preset: &mut Preset, camera: &Camera) -> Edit {
     let mut edit = Edit::default();
     panels::header(ui, "Sensor", None);
     let mode = preset.readout.mode;
@@ -269,8 +292,8 @@ pub fn show(ui: &mut Ui, preset: &mut Preset, camera: &Camera) -> Edit {
                     "Exposure",
                     "Integration time: the light collected, the dark charge and the hot photosites grow with it",
                     &mut exposure,
-                    camera.still.exposure_s,
-                    &EXPOSURE,
+                    bench.default(&EXPOSURE),
+                    &bench.knob(&EXPOSURE),
                 );
                 if exposure != before {
                     set_exposure(&mut preset.sensor, exposure);
@@ -414,11 +437,12 @@ impl SensorBendPanel {
     }
 
     /// Draws the block for `camera`, whose `[sensor]` section holds the reference values.
-    pub fn show(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+    pub fn show(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, camera: &Camera) -> Edit {
         let mut edit = Edit::default();
         edit.record(&panels::block_header(
             ui,
-            "Sensor bend",
+            bench,
+            Block::SensorBend,
             &mut self.enabled,
             "Sensor",
             ["stock", "bent"],
@@ -440,8 +464,8 @@ impl SensorBendPanel {
                         panels::significant(sensor.reference_temp_c, 2),
                     ),
                     &mut bend.temperature_c,
-                    sensor.reference_temp_c,
-                    &TEMPERATURE,
+                    bench.default(&TEMPERATURE),
+                    &bench.knob(&TEMPERATURE),
                 );
                 panels::override_row(
                     ui,
@@ -453,22 +477,23 @@ impl SensorBendPanel {
                         panels::significant(sensor.drain_loss_v, 2),
                     ),
                     &mut bend.substrate_v,
-                    sensor.substrate_v,
-                    &bias_knob(camera),
+                    bench.default(&BIAS),
+                    &bench.knob(&BIAS),
                 );
             });
             panels::hint(ui, &bend_readout(camera, bend));
         });
-        edit |= self.show_damage(ui, camera);
+        edit |= self.show_damage(ui, bench, camera);
         edit
     }
 
     /// Draws the damaged array's block: its switch, the densities, the trap capacity and the count.
-    fn show_damage(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+    fn show_damage(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, camera: &Camera) -> Edit {
         let mut edit = Edit::default();
         edit.record(&panels::block_header(
             ui,
-            "Damaged array",
+            bench,
+            Block::Damage,
             &mut self.damaged,
             "Array",
             ["intact", "damaged"],
@@ -480,7 +505,8 @@ impl SensorBendPanel {
             let bend = &mut self.bend;
             panels::grid(ui, "sensor-damage", |ui| {
                 for (label, density, hover) in DEFECTS {
-                    panels::knob_row(ui, &mut edit, label, hover, density.slot(bend), &DENSITY);
+                    let knob = bench.knob(&density.dial());
+                    panels::knob_row(ui, &mut edit, label, hover, density.slot(bend), &knob);
                     if density == Density::TrapColumns {
                         panels::override_row(
                             ui,
@@ -488,8 +514,8 @@ impl SensorBendPanel {
                             "Trap capacity",
                             TRAP_CAPACITY_HOVER,
                             &mut bend.trap_capacity_e,
-                            DEFAULT_TRAP_CAPACITY_E,
-                            &TRAP_CAPACITY,
+                            bench.default(&TRAP_CAPACITY),
+                            &bench.knob(&TRAP_CAPACITY),
                         );
                     }
                 }
@@ -665,11 +691,12 @@ impl LeakPanel {
     }
 
     /// Draws the block for `camera`, whose sensor's columns and rows the readout counts.
-    pub fn show(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+    pub fn show(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, camera: &Camera) -> Edit {
         let mut edit = Edit::default();
         edit.record(&panels::block_header(
             ui,
-            "Light leak",
+            bench,
+            Block::Leak,
             &mut self.enabled,
             "Body",
             ["sealed", "open"],
@@ -693,7 +720,7 @@ impl LeakPanel {
                     "Radiance",
                     "Brightness of the leak where it enters, in multiples of reference white's radiance: it comes in behind the aperture, so it is not stopped down with the scene, and auto-exposure metering through the sensor darkens the scene to make room for it",
                     &mut bend.radiance,
-                    &RADIANCE,
+                    &bench.knob(&RADIANCE),
                 );
                 panels::knob_row(
                     ui,
@@ -701,7 +728,7 @@ impl LeakPanel {
                     "Spread",
                     "How far into the frame the glow falls to 1/e of its brightness at the opening, as a share of the frame across the leak: a soft glow scattered by the cavity, tight from a small hole, a veil from a wide seam",
                     &mut bend.spread_frac,
-                    spread_knob(bend.edge),
+                    &bench.knob(spread_dial(bend.edge)),
                 );
                 for (label, channel, hover) in CHANNELS {
                     panels::knob_row(
@@ -710,7 +737,7 @@ impl LeakPanel {
                         label,
                         hover,
                         &mut bend.colour[channel],
-                        &COLOUR,
+                        &bench.knob(&COLOUR[channel]),
                     );
                 }
                 panels::knob_row(
@@ -719,7 +746,7 @@ impl LeakPanel {
                     "Near infrared",
                     "The leak's near infrared against its visible light, 1 for daylight: it enters behind the IR-cut filter, so the sensor takes all of it, and a daylight leak develops pink under the daylight balance, as a full-spectrum camera does; 0 for a light without infrared",
                     &mut bend.nir,
-                    &NIR,
+                    &bench.knob(&NIR),
                 );
             });
             panels::hint(ui, &leak_readout(camera, bend));
@@ -730,7 +757,7 @@ impl LeakPanel {
 
 /// The spread knob for a leak from `edge`: in percent of the frame's width or height.
 #[must_use]
-pub fn spread_knob(edge: Edge) -> &'static Knob {
+pub fn spread_dial(edge: Edge) -> &'static Dial {
     match edge {
         Edge::Left | Edge::Right => &SPREAD_WIDTH,
         Edge::Top | Edge::Bottom => &SPREAD_HEIGHT,

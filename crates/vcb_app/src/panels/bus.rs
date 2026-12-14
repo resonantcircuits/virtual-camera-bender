@@ -15,7 +15,7 @@ use vcb_core::Preset;
 use vcb_core::bus::{Function, PotNode, Target};
 use vcb_core::preset::BusBend;
 
-use crate::panels::{self, Edit, Knob};
+use crate::panels::{self, Bench, Block, Dial, Edit};
 use crate::theme;
 
 /// Data lines on the source DIP bank, in panel order.
@@ -24,17 +24,17 @@ pub const SOURCE_PINS: RangeInclusive<u8> = 2..=11;
 /// Data lines on the target selector, in panel order; ground follows them.
 pub const TARGET_PINS: RangeInclusive<u8> = 4..=11;
 
-/// Travel of the potentiometer in kilohms: the schematic's 1 kΩ part.
-pub const POT_RANGE_KOHM: RangeInclusive<f64> = 0.0..=1.0;
+/// The coupling capacitor's knob: microfarads, logarithmic.
+pub const CAPACITOR: Dial = Dial::new("bend.bus.cap_uf");
 
-/// Smallest non-zero pot setting the logarithmic slider reaches, in kilohms (1 Ω).
-const POT_SMALLEST_KOHM: f64 = 0.001;
+/// The potentiometer's knob: the schematic's 1 kΩ part, logarithmic down to 1 Ω, then 0.
+pub const POT: Dial = Dial::new("bend.bus.pot_kohm").decimals(3);
 
-/// Capacitor values the slider spans, in microfarads.
-pub const CAP_RANGE_UF: RangeInclusive<f64> = 0.001..=100.0;
+/// The patch resistor's knob: ohms, logarithmic; 0 is a direct wire.
+pub const SERIES: Dial = Dial::new("bend.bus.series_ohm").decimals(0);
 
-/// Patch resistor values the slider spans, in ohms; 0 is a direct wire.
-pub const SERIES_RANGE_OHM: RangeInclusive<f64> = 0.0..=100_000.0;
+/// Every knob of the panel.
+pub const DIALS: [Dial; 3] = [CAPACITOR, POT, SERIES];
 
 /// Width of one switch position on the DIP bank and the selector, in points.
 const SLOT_WIDTH: f32 = 24.0;
@@ -211,21 +211,21 @@ impl BusPanel {
     }
 
     /// Draws the front panel and returns what the user did.
-    pub fn show(&mut self, ui: &mut Ui) -> Edit {
+    pub fn show(&mut self, ui: &mut Ui, bench: &mut Bench<'_>) -> Edit {
         let mut edit = Edit::default();
-        if let Some(response) = panels::header(
+        edit.record(&panels::plain_bend_header(
             ui,
-            "Bus bend",
-            Some((&mut self.enabled, "Patch the bend into the bus")),
-        ) {
-            edit.record(&response);
-        }
+            bench,
+            Block::Bus,
+            &mut self.enabled,
+            "Patch the bend into the bus",
+        ));
         ui.scope(|ui| {
             if !self.enabled {
                 ui.multiply_opacity(panels::OFF_OPACITY);
             }
             edit |= self.show_source(ui);
-            edit |= self.show_filter(ui);
+            edit |= self.show_filter(ui, bench);
             edit |= self.show_function(ui);
             edit |= self.show_target(ui);
         });
@@ -242,7 +242,7 @@ impl BusPanel {
         edit
     }
 
-    fn show_filter(&mut self, ui: &mut Ui) -> Edit {
+    fn show_filter(&mut self, ui: &mut Ui, bench: &mut Bench<'_>) -> Edit {
         let mut edit = Edit::default();
         panels::section(ui, "Variable high-pass");
         panels::grid(ui, "bus-filter", |ui| {
@@ -252,7 +252,7 @@ impl BusPanel {
                 "Capacitor",
                 "Coupling capacitor from the source bus S to node F",
                 &mut self.cap_uf,
-                &Knob::log(CAP_RANGE_UF, 0.0, " µF"),
+                &bench.knob(&CAPACITOR),
             );
             panels::knob_row(
                 ui,
@@ -260,7 +260,7 @@ impl BusPanel {
                 "Pot",
                 "The 1 kΩ potentiometer to ground; 0 grounds its node",
                 &mut self.pot_kohm,
-                &Knob::log(POT_RANGE_KOHM, POT_SMALLEST_KOHM, " kΩ").decimals(3),
+                &bench.knob(&POT),
             );
 
             let hover = "F: after the capacitor, a high-pass. S: on the source bus, as the schematic draws it";
@@ -280,7 +280,7 @@ impl BusPanel {
                 "Patch resistor",
                 "Resistor between each tapped pin and its bus; 0 is a direct wire",
                 &mut self.series_ohm,
-                &Knob::log(SERIES_RANGE_OHM, 1.0, " Ω").decimals(0),
+                &bench.knob(&SERIES),
             );
         });
         edit

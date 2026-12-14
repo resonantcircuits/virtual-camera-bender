@@ -9,11 +9,13 @@ use vcb_app::panels::memory::{self, MemoryPanel, PinGrid, PinSetting};
 use vcb_app::panels::optics::{self, OpticsPanel};
 use vcb_app::panels::rail::{self, RailPanel, Sag};
 use vcb_app::panels::reclock::{self, ReclockPanel};
+use vcb_app::panels::{Dial, Knob};
 use vcb_app::presets;
 use vcb_app::render::{Job, Renderer};
 use vcb_core::preset::{
     AddressFault, FaultKind, MemoryBend, OpticsBend, RailBend, ReclockBend, Resolution,
 };
+use vcb_core::random::Ranges;
 use vcb_core::{Camera, Preset, Reconfigured, Scene, Timing};
 
 fn root() -> &'static Path {
@@ -412,17 +414,22 @@ fn the_oscillator_readout_shows_the_ratio_and_the_sensor_line() {
     );
 }
 
+/// The knob `dial` makes from the A520's range table.
+fn knob_of(dial: &Dial) -> Knob {
+    dial.knob(&Ranges::new(&camera()))
+}
+
 #[test]
 fn the_knobs_show_their_units_and_span_the_defaults() {
-    let hd = &reclock::HD_LOCK;
+    let hd = &knob_of(&reclock::HD_LOCK);
     assert_eq!(hd.format(0.0), "free-running");
     assert_eq!(hd.format(12.0), "12.0 px");
     assert_eq!(hd.parse("free-running"), Some(0.0));
     assert_eq!(hd.parse("12.5 px"), Some(12.5));
     assert_eq!(hd.parse("8"), Some(8.0));
-    assert_eq!(reclock::OSCILLATOR.format(26.7), "26.700 MHz");
+    assert_eq!(knob_of(&reclock::OSCILLATOR).format(26.7), "26.700 MHz");
     assert_eq!(
-        optics::PULLED.format(optics::PULLED.scale.show(0.45)),
+        knob_of(&optics::PULLED).format(optics::PULLED.scale.show(0.45)),
         "45 % of height"
     );
 
@@ -434,7 +441,7 @@ fn the_knobs_show_their_units_and_span_the_defaults() {
         ("pulled", &optics::PULLED, defaults.ir_cut_pulled_frac),
         ("level", &optics::LEVEL, defaults.nir_scale),
         ("foliage", &optics::FOLIAGE, defaults.foliage_nir),
-        ("red weight", &optics::WEIGHT, defaults.nir_weights[0]),
+        ("red weight", &optics::WEIGHT[0], defaults.nir_weights[0]),
         (
             "oscillator",
             &reclock::OSCILLATOR,
@@ -447,9 +454,10 @@ fn the_knobs_show_their_units_and_span_the_defaults() {
         ("spike length", &rail::SPIKE_LENGTH, rail.spike_ms),
         ("ripple frequency", &rail::RIPPLE_FREQUENCY, rail.ripple_hz),
         ("source impedance", &rail::SOURCE, camera.power.source_ohm),
-        ("faulted", &memory::FAULTED, 0.3),
-        ("switching", &memory::SWITCHING, 4.0),
+        ("faulted", &memory::ADDRESS_FAULTED, 0.3),
+        ("switching", &memory::DATA_SWITCHING, 4.0),
     ] {
+        let knob = knob_of(knob);
         let shown = knob.scale.show(value);
         assert!(
             knob.range.contains(&shown),

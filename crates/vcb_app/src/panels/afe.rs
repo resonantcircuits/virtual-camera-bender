@@ -34,41 +34,69 @@ use vcb_core::afe::{GainMod, Inject, Wave};
 use vcb_core::preset::{AfeBend, ResetBend, SerialBend};
 use vcb_core::{Camera, Preset, Timing, math};
 
-use crate::panels::{self, Edit, Knob, Scale};
+use crate::panels::{self, Bench, Block, Dial, Edit, Scale};
 
-/// The oscillator frequency knobs: 1 Hz to 1 MHz, logarithmic.
-pub const FREQUENCY: Knob = Knob::log(1.0..=1e6, 1.0, " Hz");
+/// The injected oscillator's frequency knob: logarithmic, up to past the pixel clock.
+pub const INJECT_FREQUENCY: Dial = Dial::new("bend.afe.inject.freq_hz");
 
-/// The injection amplitude knob: up to 1 V at the AFE input, logarithmic, with zero.
-pub const AMPLITUDE: Knob = Knob::log(0.0..=1.0, 0.0005, " V");
+/// The injection amplitude knob: at the AFE input, logarithmic, with zero.
+pub const AMPLITUDE: Dial = Dial::new("bend.afe.inject.amplitude_v");
 
-/// The phase-skew knob: half a cycle either way per line.
-pub const SKEW: Knob = Knob::linear(-0.5..=0.5, " cycles/line", 3);
+/// The injected oscillator's phase-skew knob: half a cycle either way per line.
+pub const INJECT_SKEW: Dial = Dial::new("bend.afe.inject.phase_skew").decimals(3);
+
+/// The gain-modulating oscillator's frequency knob: logarithmic, up to past the pixel clock.
+pub const GAIN_FREQUENCY: Dial = Dial::new("bend.afe.gain_mod.freq_hz");
 
 /// The gain-modulation depth knob: 0 to 100 % of the gain.
-pub const DEPTH: Knob = Knob::linear(0.0..=100.0, " %", 0).scaled(Scale::Times(100.0));
+pub const DEPTH: Dial = Dial::new("bend.afe.gain_mod.depth")
+    .shown(Scale::Times(100.0), " %")
+    .decimals(0);
 
-/// The CDS lag knob: up to 32 pixel periods.
-pub const LAG: Knob = Knob::linear(0.0..=32.0, " px", 1);
+/// The gain-modulating oscillator's phase-skew knob: half a cycle either way per line.
+pub const GAIN_SKEW: Dial = Dial::new("bend.afe.gain_mod.phase_skew").decimals(3);
+
+/// The CDS lag knob: pixel periods of the camera's own clock.
+pub const LAG: Dial = Dial::new("bend.afe.cds_lag_px").decimals(1);
 
 /// The CDS mix knob: 0 to 100 % of the delayed level.
-pub const MIX: Knob = Knob::linear(0.0..=100.0, " %", 0).scaled(Scale::Times(100.0));
+pub const MIX: Dial = Dial::new("bend.afe.cds_mix")
+    .shown(Scale::Times(100.0), " %")
+    .decimals(0);
 
-/// The missed-pulse knob: runs a second up to 100 kHz, logarithmic, with zero for none.
-pub const DROPS: Knob = Knob::log(0.0..=100_000.0, 0.1, " Hz");
+/// The missed-pulse knob: runs a second, logarithmic, with zero for none.
+pub const DROPS: Dial = Dial::new("bend.reset.drop_hz");
 
-/// The run-length knob: 1 to 2000 native pixel periods, logarithmic.
-pub const RUN: Knob = Knob::log(1.0..=2000.0, 1.0, " px");
+/// The run-length knob: native pixel periods, logarithmic.
+pub const RUN: Dial = Dial::new("bend.reset.hold_px");
 
 /// The reset-strength knob: 0 to 100 % of the diffusion's charge cleared per pulse.
-pub const STRENGTH: Knob = Knob::linear(0.0..=100.0, " %", 0).scaled(Scale::Times(100.0));
+pub const STRENGTH: Dial = Dial::new("bend.reset.reset_frac")
+    .shown(Scale::Times(100.0), " %")
+    .decimals(0);
 
 /// The missed-pulse rate of a fresh reset-gate bend, in runs a second.
 pub const DEFAULT_DROP_HZ: f64 = 2000.0;
 
-/// The bit-error knob: one bit in 100 000 to every bit, logarithmic, shown per thousand bits.
-pub const BIT_ERROR: Knob =
-    Knob::log(0.01..=1000.0, 0.01, " per 1000 bits").scaled(Scale::Times(1000.0));
+/// The bit-error knob: logarithmic, shown per thousand bits.
+pub const BIT_ERROR: Dial =
+    Dial::new("bend.serial.bit_error").shown(Scale::Times(1000.0), " per 1000 bits");
+
+/// Every knob of the AFE panel's three blocks.
+pub const DIALS: [Dial; 12] = [
+    INJECT_FREQUENCY,
+    AMPLITUDE,
+    INJECT_SKEW,
+    GAIN_FREQUENCY,
+    DEPTH,
+    GAIN_SKEW,
+    LAG,
+    MIX,
+    DROPS,
+    RUN,
+    STRENGTH,
+    BIT_ERROR,
+];
 
 /// The register writes the processor sends the AFE in every vertical blanking.
 ///
@@ -176,30 +204,27 @@ impl AfePanel {
     }
 
     /// Draws the panel; `timing` is the readout of the current scene, if known.
-    pub fn show(&mut self, ui: &mut Ui, timing: Option<&Timing>) -> Edit {
+    pub fn show(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, timing: Option<&Timing>) -> Edit {
         let mut edit = Edit::default();
-        if let Some(response) = panels::header(
+        edit.record(&panels::plain_bend_header(
             ui,
-            "Analog front end",
-            Some((
-                &mut self.enabled,
-                "Patch the bend into the analog front end",
-            )),
-        ) {
-            edit.record(&response);
-        }
+            bench,
+            Block::Afe,
+            &mut self.enabled,
+            "Patch the bend into the analog front end",
+        ));
         ui.scope(|ui| {
             if !self.enabled {
                 ui.multiply_opacity(panels::OFF_OPACITY);
             }
-            edit |= self.show_inject(ui, timing);
-            edit |= self.show_gain(ui, timing);
-            edit |= self.show_cds(ui);
+            edit |= self.show_inject(ui, bench, timing);
+            edit |= self.show_gain(ui, bench, timing);
+            edit |= self.show_cds(ui, bench);
         });
         edit
     }
 
-    fn show_inject(&mut self, ui: &mut Ui, timing: Option<&Timing>) -> Edit {
+    fn show_inject(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, timing: Option<&Timing>) -> Edit {
         let mut edit = Edit::default();
         part_header(
             ui,
@@ -221,7 +246,7 @@ impl AfePanel {
                     "Frequency",
                     "Oscillator frequency; it runs on through blanking, so bands roll from frame to frame",
                     &mut inject.freq_hz,
-                    &FREQUENCY,
+                    &bench.knob(&INJECT_FREQUENCY),
                 );
                 if let Some(timing) = timing {
                     panels::hint_row(ui, &cycle_length(inject.freq_hz, timing));
@@ -232,7 +257,7 @@ impl AfePanel {
                     "Amplitude",
                     "Peak voltage at the AFE input; the gain amplifies it, the ADC's full scale is 1 V",
                     &mut inject.amplitude_v,
-                    &AMPLITUDE,
+                    &bench.knob(&AMPLITUDE),
                 );
                 panels::knob_row(
                     ui,
@@ -240,14 +265,14 @@ impl AfePanel {
                     "Phase skew",
                     "Extra phase step per line in cycles, which tilts the bands",
                     &mut inject.phase_skew,
-                    &SKEW,
+                    &bench.knob(&INJECT_SKEW),
                 );
             });
         });
         edit
     }
 
-    fn show_gain(&mut self, ui: &mut Ui, timing: Option<&Timing>) -> Edit {
+    fn show_gain(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, timing: Option<&Timing>) -> Edit {
         let mut edit = Edit::default();
         part_header(
             ui,
@@ -269,7 +294,7 @@ impl AfePanel {
                     "Frequency",
                     "Frequency of the gain-modulating oscillator",
                     &mut gain_mod.freq_hz,
-                    &FREQUENCY,
+                    &bench.knob(&GAIN_FREQUENCY),
                 );
                 if let Some(timing) = timing {
                     panels::hint_row(ui, &cycle_length(gain_mod.freq_hz, timing));
@@ -280,7 +305,7 @@ impl AfePanel {
                     "Depth",
                     "The gain swings within 1 ± depth times its setting",
                     &mut gain_mod.depth,
-                    &DEPTH,
+                    &bench.knob(&DEPTH),
                 );
                 panels::knob_row(
                     ui,
@@ -288,14 +313,14 @@ impl AfePanel {
                     "Phase skew",
                     "Extra phase step per line in cycles, which tilts the gain's bands; at the injected oscillator's frequency and skew one carrier drives both",
                     &mut gain_mod.phase_skew,
-                    &SKEW,
+                    &bench.knob(&GAIN_SKEW),
                 );
             });
         });
         edit
     }
 
-    fn show_cds(&mut self, ui: &mut Ui) -> Edit {
+    fn show_cds(&mut self, ui: &mut Ui, bench: &mut Bench<'_>) -> Edit {
         let mut edit = Edit::default();
         panels::section(ui, "CDS clamp timing");
         panels::grid(ui, "afe-cds", |ui| {
@@ -305,7 +330,7 @@ impl AfePanel {
                 "Reset lag",
                 "Delay of the reset sample in pixel periods of the camera's own clock, at every resolution, so previews show the native echo; an even delay subtracts the same colour of the mosaic, an odd one the other; 0 is correct timing",
                 &mut self.cds_lag_px,
-                &LAG,
+                &bench.knob(&LAG),
             );
             panels::knob_row(
                 ui,
@@ -313,7 +338,7 @@ impl AfePanel {
                 "Echo",
                 "Fraction of the delayed level the late reset sample subtracts: a negative echo of each edge",
                 &mut self.cds_mix,
-                &MIX,
+                &bench.knob(&MIX),
             );
         });
         edit
@@ -408,11 +433,12 @@ impl ResetPanel {
     }
 
     /// Draws the block for `camera`, whose output stage sets the swing.
-    pub fn show(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+    pub fn show(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, camera: &Camera) -> Edit {
         let mut edit = Edit::default();
         edit.record(&panels::block_header(
             ui,
-            "Reset gate",
+            bench,
+            Block::Reset,
             &mut self.enabled,
             "Reset pulses",
             ["sound", "faulted"],
@@ -429,7 +455,7 @@ impl ResetPanel {
                     "Missed pulses",
                     "Mean rate of runs of missed reset pulses, a flaky contact on the reset-gate wire: the floating diffusion keeps every packet of a run, so the CDS reads them as usual until their sum uses up the output stage's swing, then black until the next reset",
                     &mut bend.drop_hz,
-                    &DROPS,
+                    &bench.knob(&DROPS),
                 );
                 panels::knob_row(
                     ui,
@@ -437,7 +463,7 @@ impl ResetPanel {
                     "Run length",
                     "Mean length of a run of missed pulses, in pixel periods of the camera's own clock at every resolution",
                     &mut bend.hold_px,
-                    &RUN,
+                    &bench.knob(&RUN),
                 );
                 panels::default_row(
                     ui,
@@ -445,8 +471,8 @@ impl ResetPanel {
                     "Reset strength",
                     "Share of the diffusion's charge each reset pulse clears: what a weak pulse leaves behind builds up over bright runs until the swing is used up, so they dim and the brightest end in black; 100 % is a sound reset, shown dimmed",
                     &mut bend.reset_frac,
-                    1.0,
-                    &STRENGTH,
+                    bench.default(&STRENGTH),
+                    &bench.knob(&STRENGTH),
                 );
             });
             panels::hint(ui, &reset_readout(camera, bend));
@@ -522,11 +548,12 @@ impl SerialPanel {
     }
 
     /// Draws the block for `camera`, whose `[afe]` section sets the length of a write.
-    pub fn show(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+    pub fn show(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, camera: &Camera) -> Edit {
         let mut edit = Edit::default();
         edit.record(&panels::block_header(
             ui,
-            "Serial link",
+            bench,
+            Block::Serial,
             &mut self.enabled,
             "SDATA contact",
             ["sound", "noisy"],
@@ -542,7 +569,7 @@ impl SerialPanel {
                     "Bit error",
                     "Bits that read wrong at the AFE, per thousand sent: a noisy contact on the data line of the serial link over which the processor rewrites the VGA gain, the four pixel gains, the black clamp and the power controls before every frame. A flipped data bit lands a wrong value for the frame; a flipped address bit lands it on another register, or loses it, and the register keeps the last frame's value",
                     &mut self.bend.bit_error,
-                    &BIT_ERROR,
+                    &bench.knob(&BIT_ERROR),
                 );
             });
             panels::hint(ui, &serial_readout(camera, &self.bend));

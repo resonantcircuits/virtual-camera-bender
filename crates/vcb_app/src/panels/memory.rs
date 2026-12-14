@@ -44,20 +44,37 @@ use vcb_core::camera::Memory;
 use vcb_core::preset::{AddressFault, DataFault, FaultKind, MemoryBend};
 use vcb_core::{Camera, Preset, math};
 
-use crate::panels::{self, Edit, Knob, PanelId, Scale, sensor};
+use crate::panels::{self, Bench, Block, Dial, Edit, Scale};
 use crate::theme;
 
-/// The knob of a marginal contact's faulted time: 0.1 to 100 % of the time, logarithmic.
+/// The knobs of an address contact's faulted time: percent of the time, logarithmic.
 ///
 /// Down to a tenth of a percent: at a few hertz such a contact closes for a fraction of
 /// a millisecond, a burst or two of the compressed scan, as `a520-card-rot`'s does.
-pub const FAULTED: Knob = Knob::log(0.1..=100.0, 0.1, " % of time").scaled(Scale::Times(100.0));
+pub const ADDRESS_FAULTED: Dial =
+    Dial::new("bend.memory.faults.on_frac").shown(Scale::Times(100.0), " % of time");
 
-/// The knob of a marginal contact's switching rate: up to 1 kHz, logarithmic, with zero.
-pub const SWITCHING: Knob = Knob::log(0.0..=1000.0, 0.01, " Hz");
+/// The knob of an address contact's switching rate: logarithmic, with zero.
+pub const ADDRESS_SWITCHING: Dial = Dial::new("bend.memory.faults.switch_hz");
 
-/// The SDRAM's temperature knob: the sensor bend's, freeze spray at -20 °C to a heat gun at 120 °C.
-pub const TEMPERATURE: Knob = sensor::TEMPERATURE;
+/// The knob of a data contact's faulted time: percent of the time, logarithmic.
+pub const DATA_FAULTED: Dial =
+    Dial::new("bend.memory.data_faults.on_frac").shown(Scale::Times(100.0), " % of time");
+
+/// The knob of a data contact's switching rate: logarithmic, with zero.
+pub const DATA_SWITCHING: Dial = Dial::new("bend.memory.data_faults.switch_hz");
+
+/// The SDRAM's temperature knob: freeze spray to a heat gun, in whole degrees.
+pub const TEMPERATURE: Dial = Dial::new("bend.memory.temperature_c").decimals(0);
+
+/// Every knob of the panel.
+pub const DIALS: [Dial; 5] = [
+    ADDRESS_FAULTED,
+    ADDRESS_SWITCHING,
+    DATA_FAULTED,
+    DATA_SWITCHING,
+    TEMPERATURE,
+];
 
 /// The pin a new panel faults: `a10`, a row pin of the A520, stuck high.
 pub const DEFAULT_PIN: u8 = 10;
@@ -456,7 +473,7 @@ impl PinGrid {
     }
 
     /// The knobs of the grid's marginal contacts, pin by pin, below `count`.
-    fn show_marginal(&mut self, ui: &mut Ui, bank: Bank, count: u8) -> Edit {
+    fn show_marginal(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, bank: Bank, count: u8) -> Edit {
         let mut edit = Edit::default();
         let mut marginal: Vec<u8> = self
             .pins
@@ -479,7 +496,7 @@ impl PinGrid {
                     &format!("{name} faulted"),
                     "Fraction of the time the loose contact is faulted; 100 % is solid",
                     &mut setting.on_frac,
-                    &FAULTED,
+                    &bench.knob(&bank.faulted()),
                 );
                 panels::knob_row(
                     ui,
@@ -487,7 +504,7 @@ impl PinGrid {
                     &format!("{name} switching"),
                     "Mean on-off cycles a second, at random in camera time; 0 freezes the contact as it powered up",
                     &mut setting.switch_hz,
-                    &SWITCHING,
+                    &bench.knob(&bank.switching()),
                 );
             }
         });
@@ -518,6 +535,22 @@ impl Bank {
         match self {
             Self::Address => format!("memory-{what}"),
             Self::Data => format!("memory-data-{what}"),
+        }
+    }
+
+    /// The knob of a marginal contact's faulted time in this bank.
+    fn faulted(self) -> Dial {
+        match self {
+            Self::Address => ADDRESS_FAULTED,
+            Self::Data => DATA_FAULTED,
+        }
+    }
+
+    /// The knob of a marginal contact's switching rate in this bank.
+    fn switching(self) -> Dial {
+        match self {
+            Self::Address => ADDRESS_SWITCHING,
+            Self::Data => DATA_SWITCHING,
         }
     }
 
@@ -616,11 +649,12 @@ impl MemoryPanel {
 
     /// Draws the panel for `camera`, whose `[memory]` section names the pins and holds the
     /// cells' retention, and whose `[adc]` section the sample's width.
-    pub fn show(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+    pub fn show(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, camera: &Camera) -> Edit {
         let mut edit = Edit::default();
         edit.record(&panels::bend_header(
             ui,
-            PanelId::Memory.title(),
+            bench,
+            Block::Memory,
             &mut self.enabled,
             "SDRAM",
             ["stock", "bent"],
@@ -631,7 +665,7 @@ impl MemoryPanel {
             if !self.enabled {
                 ui.multiply_opacity(panels::OFF_OPACITY);
             }
-            edit |= self.show_retention(ui, camera);
+            edit |= self.show_retention(ui, bench, camera);
             edit |= self.show_compressed(ui);
 
             panels::section(ui, "Address pins");
@@ -645,7 +679,7 @@ impl MemoryPanel {
                 |_| false,
             );
             missing_hint(ui, &self.address.missing(Bank::Address, count));
-            edit |= self.address.show_marginal(ui, Bank::Address, count);
+            edit |= self.address.show_marginal(ui, bench, Bank::Address, count);
 
             panels::section(ui, "Data pins");
             panels::hint(ui, &data_organisation(memory, sample_bits));
@@ -658,13 +692,13 @@ impl MemoryPanel {
                 |pin| pin >= sample_bits,
             );
             missing_hint(ui, &self.data.missing(Bank::Data, count));
-            edit |= self.data.show_marginal(ui, Bank::Data, count);
+            edit |= self.data.show_marginal(ui, bench, Bank::Data, count);
         });
         edit
     }
 
     /// The temperature knob and the share of cells that leak before the refresh.
-    fn show_retention(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+    fn show_retention(&mut self, ui: &mut Ui, bench: &mut Bench<'_>, camera: &Camera) -> Edit {
         let mut edit = Edit::default();
         let memory = &camera.memory;
         panels::section(ui, "Retention");
@@ -680,8 +714,8 @@ impl MemoryPanel {
                     panels::significant(memory.reference_temp_c, 2),
                 ),
                 &mut self.temperature_c,
-                memory.reference_temp_c,
-                &TEMPERATURE,
+                bench.default(&TEMPERATURE),
+                &bench.knob(&TEMPERATURE),
             );
         });
         let temperature_c = self.temperature_c.unwrap_or(memory.reference_temp_c);

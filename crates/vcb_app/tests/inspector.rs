@@ -127,6 +127,9 @@ fn leak_serial_memory() -> PathBuf {
     path
 }
 
+/// Left edge of the inspector in the 1400-point window, with room to spare, in points.
+const INSPECTOR_LEFT: f32 = 900.0;
+
 /// A file dropped on the window.
 #[derive(Debug)]
 struct Dropped(PathBuf);
@@ -224,11 +227,14 @@ impl Window {
         painted
     }
 
-    /// Clicks the visible text `text` that lies highest on screen, as a strip button.
+    /// Clicks the visible text `text` that lies highest in the inspector, as a strip button.
+    ///
+    /// The Randomize bar above names the families as the strip names its stages; the
+    /// inspector lies right of [`INSPECTOR_LEFT`].
     fn click(&mut self, painted: &[Painted], text: &str) {
         let target = painted
             .iter()
-            .filter(|shape| shape.visible && shape.text == text)
+            .filter(|shape| shape.visible && shape.text == text && shape.pos.x > INSPECTOR_LEFT)
             .min_by(|a, b| a.pos.y.total_cmp(&b.pos.y))
             .unwrap_or_else(|| panic!("\"{text}\" is on screen"));
         let pos = target.pos + egui::vec2(4.0, 4.0);
@@ -430,13 +436,9 @@ fn the_stage19_blocks_draw_and_every_new_control_is_reachable() {
                 "top",
                 "Radiance",
                 "Spread",
-                "Red",
-                "Green",
-                "Blue",
-                "Near infrared",
             ],
         ),
-        ("AFE", &["Serial link", "SDATA contact noisy", "Bit error"]),
+        ("AFE", &["Serial link", "SDATA contact noisy"]),
         (
             "Memory",
             &[
@@ -465,24 +467,30 @@ fn the_stage19_blocks_draw_and_every_new_control_is_reachable() {
             );
         }
         if stage == "Sensor" {
-            // The leak's readout sits below the damaged array's block: the wheel brings it up.
+            // The leak's colour and readout sit below the damaged array's block, under the
+            // Randomize bar: the wheel brings them up.
             let scrolled = window.scroll(&painted, "Light leak", 200.0);
             let readout = "0.500 × white at the top edge, 1/e after 511 of the sensor's 1704 rows, 3.57 % at the bottom edge.";
-            assert!(
-                shows(&scrolled, readout),
-                "the wheel scrolls the leak's readout into view: {:?}",
-                on_screen(&scrolled)
-            );
+            for text in ["Red", "Green", "Blue", "Near infrared", readout] {
+                assert!(
+                    shows(&scrolled, text),
+                    "the wheel scrolls the leak's \"{text}\" into view: {:?}",
+                    on_screen(&scrolled)
+                );
+            }
         }
         if stage == "AFE" {
-            // The serial link's readout sits at the foot of the panel: the wheel brings it up.
+            // The serial link's knob and readout sit at the foot of the panel: the wheel
+            // brings them up.
             let scrolled = window.scroll(&painted, "Serial link", 200.0);
             let readout = "224 bits a frame in 7 writes of 8 + 24; on average 0.221 writes corrupted a frame, at least one in 20.1 % of the frames.";
-            assert!(
-                shows(&scrolled, readout),
-                "the wheel scrolls the serial link's readout into view: {:?}",
-                on_screen(&scrolled)
-            );
+            for text in ["Bit error", readout] {
+                assert!(
+                    shows(&scrolled, text),
+                    "the wheel scrolls the serial link's \"{text}\" into view: {:?}",
+                    on_screen(&scrolled)
+                );
+            }
         }
     }
 

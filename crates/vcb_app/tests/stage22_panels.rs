@@ -12,11 +12,12 @@ use vcb_app::panels::optics::{self, OpticsPanel};
 use vcb_app::panels::readout::{self, ReadoutPanel};
 use vcb_app::panels::sensor::{self, DefectCount, SensorBendPanel};
 use vcb_app::panels::strip::Stage;
-use vcb_app::panels::{self as panels_mod, Edit, PanelId, Panels, isp};
+use vcb_app::panels::{self as panels_mod, Bench, Dial, Edit, Knob, PanelId, Panels, isp};
 use vcb_app::presets;
 use vcb_app::render::{Job, Renderer};
 use vcb_core::codec::Quality;
 use vcb_core::preset::{IspOverride, MemoryBend, Mode, OpticsBend, Resolution, SensorBend};
+use vcb_core::random::{Band, Ranges};
 use vcb_core::sensor::Cfa;
 use vcb_core::{Camera, Frame, Preset, Reconfigured, Scene, Simulator};
 
@@ -26,6 +27,11 @@ fn root() -> &'static Path {
 
 fn camera() -> Camera {
     presets::load_camera(&root().join("cameras"), "a520").expect("the A520 camera file")
+}
+
+/// The knob `dial` makes from the A520's range table.
+fn knob_of(dial: &Dial) -> Knob {
+    dial.knob(&Ranges::new(&camera()))
 }
 
 /// Writes `preset` as TOML and reads it back, checking that nothing changed.
@@ -303,22 +309,22 @@ fn the_lens_readout_measures_the_fringes_at_the_far_corner() {
     for (name, knob, value) in [
         (
             "fresh red",
-            &optics::LATERAL_CA,
+            knob_of(&optics::LATERAL_CA[0]),
             optics::FRESH_LATERAL_CA_FRAC[0],
         ),
         (
             "fresh blue",
-            &optics::LATERAL_CA,
+            knob_of(&optics::LATERAL_CA[1]),
             optics::FRESH_LATERAL_CA_FRAC[1],
         ),
         (
             "camera red",
-            &optics::LATERAL_CA,
+            knob_of(&optics::LATERAL_CA[0]),
             camera.lens.lateral_ca_frac[0],
         ),
-        ("severe", &optics::LATERAL_CA, 0.0015),
-        ("decentre x", &optics::DECENTRE_X, -1.0),
-        ("decentre y", &optics::DECENTRE_Y, 1.0),
+        ("severe", knob_of(&optics::LATERAL_CA[0]), 0.0015),
+        ("decentre x", knob_of(&optics::DECENTRE_X), -1.0),
+        ("decentre y", knob_of(&optics::DECENTRE_Y), 1.0),
     ] {
         let shown = knob.scale.show(value);
         assert!(
@@ -328,11 +334,11 @@ fn the_lens_readout_measures_the_fringes_at_the_far_corner() {
         );
     }
     assert_eq!(
-        optics::LATERAL_CA.format(optics::LATERAL_CA.scale.show(0.004)),
+        knob_of(&optics::LATERAL_CA[0]).format(optics::LATERAL_CA[0].scale.show(0.004)),
         "0.40 % at corner"
     );
     assert_eq!(
-        optics::DECENTRE_X.format(optics::DECENTRE_X.scale.show(0.3)),
+        knob_of(&optics::DECENTRE_X).format(optics::DECENTRE_X.scale.show(0.3)),
         "30 % of half width"
     );
 }
@@ -471,23 +477,22 @@ fn the_damage_readout_counts_this_units_defects() {
         "{text}"
     );
 
-    assert_eq!(sensor::DENSITY.format(0.0), "none");
-    assert_eq!(sensor::DENSITY.format(4.0), "4.00 per MP");
-    assert_eq!(sensor::DENSITY.parse("none"), Some(0.0));
-    assert_eq!(sensor::TRAP_CAPACITY.format(4000.0), "4000 e");
+    let density = knob_of(&sensor::DIALS[3]);
+    assert_eq!(density.format(0.0), "none");
+    assert_eq!(density.format(4.0), "4.00 per MP");
+    assert_eq!(density.parse("none"), Some(0.0));
+    assert!(
+        density.log && (density.smallest - 0.1).abs() < 1e-12,
+        "none, then 0.1 per MP upward"
+    );
+    let capacity = knob_of(&sensor::TRAP_CAPACITY);
+    assert_eq!(capacity.format(4000.0), "4000 e");
     for value in [0.1, 1.0, 100.0] {
-        assert!(sensor::DENSITY.range.contains(&value));
+        assert!(density.range.contains(&value));
     }
-    assert!(
-        sensor::TRAP_CAPACITY
-            .range
-            .contains(&sensor::DEFAULT_TRAP_CAPACITY_E)
-    );
-    assert!(
-        sensor::TRAP_CAPACITY
-            .range
-            .contains(&camera.sensor.full_well_e)
-    );
+    let default = sensor::TRAP_CAPACITY.default(&Ranges::new(&camera));
+    assert!(capacity.range.contains(&default));
+    assert!(capacity.range.contains(&camera.sensor.full_well_e));
 }
 
 #[test]
@@ -503,13 +508,14 @@ fn the_trap_capacity_shown_dimmed_is_the_cores_default() {
         render(&preset, &scene)
     };
     let default = traps(None);
+    let dimmed = sensor::TRAP_CAPACITY.default(&Ranges::new(&camera()));
     assert_eq!(
-        traps(Some(sensor::DEFAULT_TRAP_CAPACITY_E)).rgb(),
+        traps(Some(dimmed)).rgb(),
         default.rgb(),
         "the panel's dimmed capacity renders the bytes of a preset that leaves it out"
     );
     assert_ne!(
-        traps(Some(8.0 * sensor::DEFAULT_TRAP_CAPACITY_E)).rgb(),
+        traps(Some(8.0 * dimmed)).rgb(),
         default.rgb(),
         "a larger capacity darkens the trapped columns"
     );
@@ -752,7 +758,10 @@ fn the_optics_and_sensor_panels_draw_their_new_blocks() {
     let camera = camera();
     let mut optics = OpticsPanel::from_preset(&shipped("a520-tourist"));
     let mut pass = Pass::new();
-    let (painted, _) = pass.run(Vec::new(), &mut |ui| optics.show(ui, &camera));
+    let ranges = Ranges::new(&camera);
+    let (painted, _) = pass.run(Vec::new(), &mut |ui| {
+        optics.show(ui, &mut Bench::new(&ranges, Band::Broken, None), &camera)
+    });
     for text in [
         "IR-cut filter seated",
         "Lens",
@@ -773,7 +782,9 @@ fn the_optics_and_sensor_panels_draw_their_new_blocks() {
     );
 
     let mut sensor = SensorBendPanel::from_preset(&shipped("a520-broken-panel"));
-    let (painted, _) = pass.run(Vec::new(), &mut |ui| sensor.show(ui, &camera));
+    let (painted, _) = pass.run(Vec::new(), &mut |ui| {
+        sensor.show(ui, &mut Bench::new(&ranges, Band::Broken, None), &camera)
+    });
     for text in [
         "Sensor stock",
         "Damaged array",
@@ -830,7 +841,11 @@ fn a_click_picks_and_resets_the_jpeg_quality_and_the_mosaic_phase() {
     );
 
     let mut preset = Preset::new("a520");
-    let mut draw = |ui: &mut Ui| isp::show(ui, &mut preset, &camera, 2272.0, None);
+    let ranges = Ranges::new(&camera);
+    let mut draw = |ui: &mut Ui| {
+        let mut bench = Bench::new(&ranges, Band::Broken, None);
+        isp::show(ui, &mut bench, &mut preset, &camera, 2272.0, false)
+    };
     let (painted, _) = pass.run(Vec::new(), &mut draw);
     for text in [
         "Mosaic phase",
@@ -851,7 +866,10 @@ fn a_click_picks_and_resets_the_jpeg_quality_and_the_mosaic_phase() {
         "GRBG is the layout one column on"
     );
     preset.readout.jpeg = Some(Quality::Fine);
-    let mut draw = |ui: &mut Ui| isp::show(ui, &mut preset, &camera, 2272.0, None);
+    let mut draw = |ui: &mut Ui| {
+        let mut bench = Bench::new(&ranges, Band::Broken, None);
+        isp::show(ui, &mut bench, &mut preset, &camera, 2272.0, false)
+    };
     let (painted, _) = pass.run(Vec::new(), &mut draw);
     assert!(
         shows(&painted, "Fine, from the preset"),

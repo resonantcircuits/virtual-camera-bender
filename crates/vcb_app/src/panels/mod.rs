@@ -16,7 +16,11 @@
 //! the preset cannot hold one. The other panels, and the readout panel's other
 //! controls, edit the preset directly.
 //! Every control shows a physical value with its unit; [`Knob`] describes how a stored
-//! value is shown.
+//! value is shown. The knobs of the bends and the processor are made from the camera's
+//! range table in the core, the one the roller draws from: a [`Dial`] names a field's
+//! key and how the panel shows it, and the [`Bench`] of a pass makes its knob from the
+//! table's bounds, scale, default and unit. Every bend [`Block`] has a die and a reset
+//! beside its name; a click is left on the bench as an [`Ask`] for the app to carry out.
 
 pub mod afe;
 pub mod bus;
@@ -31,12 +35,14 @@ pub mod scene;
 pub mod sensor;
 pub mod strip;
 
+use std::borrow::Cow;
 use std::ops::{BitOrAssign, RangeInclusive};
 
 use eframe::egui::{
     self, Align, Align2, Button, Color32, ComboBox, CornerRadius, Layout, Response, RichText,
     Sense, Slider, SliderClamping, Stroke, StrokeKind, TextStyle, Ui, WidgetInfo,
 };
+use vcb_core::random::{self, Band, Number, Ranges, Section};
 use vcb_core::{Preset, math};
 
 use crate::theme;
@@ -121,6 +127,41 @@ pub enum PanelId {
 }
 
 impl PanelId {
+    /// Every panel, in the inspector's order; the JPEG encoder ends the processor panel.
+    pub const ALL: [Self; 12] = [
+        Self::Scene,
+        Self::Optics,
+        Self::Sensor,
+        Self::Readout,
+        Self::Clocks,
+        Self::Afe,
+        Self::Bus,
+        Self::Clock,
+        Self::Processor,
+        Self::Jpeg,
+        Self::Memory,
+        Self::Power,
+    ];
+
+    /// The panel's short name for command lines, such as `afe` or `jpeg`.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Scene => "scene",
+            Self::Optics => "optics",
+            Self::Sensor => "sensor",
+            Self::Readout => "readout",
+            Self::Clocks => "clocks",
+            Self::Afe => "afe",
+            Self::Bus => "bus",
+            Self::Clock => "clock",
+            Self::Processor => "processor",
+            Self::Jpeg => "jpeg",
+            Self::Memory => "memory",
+            Self::Power => "power",
+        }
+    }
+
     /// The panel's title in the inspector.
     #[must_use]
     pub fn title(self) -> &'static str {
@@ -139,6 +180,173 @@ impl PanelId {
             Self::Power => "Power",
         }
     }
+}
+
+/// A bend block of the inspector: a part of a panel with its own header, dice and reset.
+///
+/// Most blocks are one section of the preset, and the panels of the bus, the clocks,
+/// the AFE, the master clock, the memory and the rail are each one block. Two panels
+/// split a section: the optics panel's IR-cut filter and lens share `[bend.optics]`,
+/// and the sensor panel's sensor bend and damaged array share `[bend.sensor]`, each
+/// block writing its own fields. The processor panel is one block over the roller's
+/// processor section, `[isp]` with the readout's JPEG quality.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Block {
+    /// The IR-cut filter and the scene's estimated infrared, in the optics panel.
+    Filter,
+    /// The lens's lateral colour and centring, in the optics panel.
+    Lens,
+    /// The sensor's temperature and substrate bias, with the exposure, in the sensor panel.
+    SensorBend,
+    /// The column and cluster defects, in the sensor panel.
+    Damage,
+    /// The light leak, in the sensor panel.
+    Leak,
+    /// The CCD's transfer clocks, the clocks panel.
+    Clocks,
+    /// The analog front end's bend, the head of the AFE panel.
+    Afe,
+    /// The reset gate, in the AFE panel.
+    Reset,
+    /// The serial link, in the AFE panel.
+    Serial,
+    /// The bus bend, its panel.
+    Bus,
+    /// The master clock's replacement oscillator, its panel.
+    Reclock,
+    /// The processor's settings and the JPEG quality, the processor panel.
+    Processor,
+    /// The frame-buffer SDRAM, its panel.
+    Memory,
+    /// The supply rail, the power panel.
+    Rail,
+}
+
+impl Block {
+    /// Every block, in the inspector's order.
+    pub const ALL: [Self; 14] = [
+        Self::Filter,
+        Self::Lens,
+        Self::SensorBend,
+        Self::Damage,
+        Self::Leak,
+        Self::Clocks,
+        Self::Afe,
+        Self::Reset,
+        Self::Serial,
+        Self::Bus,
+        Self::Reclock,
+        Self::Processor,
+        Self::Memory,
+        Self::Rail,
+    ];
+
+    /// The block's short name for command lines, such as `lens` or `damage`.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Filter => "filter",
+            Self::Lens => "lens",
+            Self::SensorBend => "sensor",
+            Self::Damage => "damage",
+            Self::Leak => "leak",
+            Self::Clocks => "clocks",
+            Self::Afe => "afe",
+            Self::Reset => "reset",
+            Self::Serial => "serial",
+            Self::Bus => "bus",
+            Self::Reclock => "clock",
+            Self::Processor => "processor",
+            Self::Memory => "memory",
+            Self::Rail => "rail",
+        }
+    }
+
+    /// The panel the block sits in.
+    #[must_use]
+    pub fn panel(self) -> PanelId {
+        match self {
+            Self::Filter | Self::Lens => PanelId::Optics,
+            Self::SensorBend | Self::Damage | Self::Leak => PanelId::Sensor,
+            Self::Clocks => PanelId::Clocks,
+            Self::Afe | Self::Reset | Self::Serial => PanelId::Afe,
+            Self::Bus => PanelId::Bus,
+            Self::Reclock => PanelId::Clock,
+            Self::Processor => PanelId::Processor,
+            Self::Memory => PanelId::Memory,
+            Self::Rail => PanelId::Power,
+        }
+    }
+
+    /// The roller's section the block's fields belong to.
+    #[must_use]
+    pub fn section(self) -> Section {
+        match self {
+            Self::Filter | Self::Lens => Section::Optics,
+            Self::SensorBend | Self::Damage => Section::Sensor,
+            Self::Leak => Section::Leak,
+            Self::Clocks => Section::Clocks,
+            Self::Afe => Section::Afe,
+            Self::Reset => Section::Reset,
+            Self::Serial => Section::Serial,
+            Self::Bus => Section::Bus,
+            Self::Reclock => Section::Clock,
+            Self::Processor => Section::Processor,
+            Self::Memory => Section::Memory,
+            Self::Rail => Section::Rail,
+        }
+    }
+
+    /// The block's name as its header shows it.
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Filter => PanelId::Optics.title(),
+            Self::Lens => "Lens",
+            Self::SensorBend => "Sensor bend",
+            Self::Damage => "Damaged array",
+            Self::Leak => "Light leak",
+            Self::Clocks => PanelId::Clocks.title(),
+            Self::Afe => PanelId::Afe.title(),
+            Self::Reset => "Reset gate",
+            Self::Serial => "Serial link",
+            Self::Bus => PanelId::Bus.title(),
+            Self::Reclock => PanelId::Clock.title(),
+            Self::Processor => PanelId::Processor.title(),
+            Self::Memory => PanelId::Memory.title(),
+            Self::Rail => PanelId::Power.title(),
+        }
+    }
+
+    /// The block's name by what it is, for its dice's and reset's hover text.
+    #[must_use]
+    pub fn subject(self) -> &'static str {
+        match self {
+            Self::Filter => "the IR-cut filter and the estimated infrared",
+            Self::Lens => "the lens",
+            Self::SensorBend => "the sensor's heat and bias, with the exposure",
+            Self::Damage => "the damaged array",
+            Self::Leak => "the light leak",
+            Self::Clocks => "the transfer clocks",
+            Self::Afe => "the analog front end's bend",
+            Self::Reset => "the reset gate",
+            Self::Serial => "the serial link",
+            Self::Bus => "the bus bend",
+            Self::Reclock => "the master clock",
+            Self::Processor => "the processor's settings and the JPEG quality",
+            Self::Memory => "the SDRAM",
+            Self::Rail => "the supply rail",
+        }
+    }
+}
+
+/// Where the inspector scrolls to: a panel, or a block inside one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Target {
+    /// The top of a panel.
+    Panel(PanelId),
+    /// The header of a block.
+    Block(Block),
 }
 
 /// The panels that hold state the preset cannot: the eleven bends and the long edge.
@@ -193,6 +401,92 @@ impl Panels {
         self.reclock.load(preset);
         self.memory.load(preset);
         self.rail.load(preset);
+    }
+
+    /// Switches `block` off, returns it to the panel's fresh values and writes it into `preset`.
+    ///
+    /// The block's fields leave the preset: its section, or its share of a section two
+    /// blocks split; every other byte stays. The sensor bend takes the exposure override
+    /// with it, which the roller rolls with the bias, and the processor block clears
+    /// `[isp]` and the JPEG quality.
+    pub fn reset(&mut self, block: Block, preset: &mut Preset) {
+        match block {
+            Block::Filter => {
+                let fresh = optics::OpticsPanel::default().bend;
+                let bend = &mut self.optics.bend;
+                self.optics.enabled = false;
+                bend.ir_cut_pulled_frac = fresh.ir_cut_pulled_frac;
+                bend.nir_weights = fresh.nir_weights;
+                bend.foliage_nir = fresh.foliage_nir;
+                bend.nir_scale = fresh.nir_scale;
+                self.optics.apply(preset);
+            }
+            Block::Lens => {
+                let fresh = optics::OpticsPanel::default().bend;
+                self.optics.lens = false;
+                self.optics.bend.lateral_ca_frac = fresh.lateral_ca_frac;
+                self.optics.bend.decentre_frac = fresh.decentre_frac;
+                self.optics.apply(preset);
+            }
+            Block::SensorBend => {
+                let fresh = sensor::SensorBendPanel::default().bend;
+                self.sensor.enabled = false;
+                self.sensor.bend.temperature_c = fresh.temperature_c;
+                self.sensor.bend.substrate_v = fresh.substrate_v;
+                self.sensor.apply(preset);
+                sensor::set_exposure(&mut preset.sensor, None);
+            }
+            Block::Damage => {
+                let fresh = sensor::SensorBendPanel::default().bend;
+                self.sensor.damaged = false;
+                self.sensor.bend = vcb_core::preset::SensorBend {
+                    temperature_c: self.sensor.bend.temperature_c,
+                    substrate_v: self.sensor.bend.substrate_v,
+                    ..fresh
+                };
+                self.sensor.apply(preset);
+            }
+            Block::Leak => {
+                self.leak = sensor::LeakPanel::default();
+                self.leak.apply(preset);
+            }
+            Block::Clocks => {
+                self.clocks = clocks::ClocksPanel::default();
+                self.clocks.apply(preset);
+            }
+            Block::Afe => {
+                self.afe = afe::AfePanel::default();
+                self.afe.apply(preset);
+            }
+            Block::Reset => {
+                self.reset = afe::ResetPanel::default();
+                self.reset.apply(preset);
+            }
+            Block::Serial => {
+                self.serial = afe::SerialPanel::default();
+                self.serial.apply(preset);
+            }
+            Block::Bus => {
+                self.bus = bus::BusPanel::default();
+                self.bus.apply(preset);
+            }
+            Block::Reclock => {
+                self.reclock = reclock::ReclockPanel::default();
+                self.reclock.apply(preset);
+            }
+            Block::Processor => {
+                preset.isp = None;
+                preset.readout.jpeg = None;
+            }
+            Block::Memory => {
+                self.memory = memory::MemoryPanel::default();
+                self.memory.apply(preset);
+            }
+            Block::Rail => {
+                self.rail = rail::RailPanel::default();
+                self.rail.apply(preset);
+            }
+        }
     }
 
     /// Writes every bend panel and the long edge into `preset`.
@@ -257,7 +551,7 @@ pub struct Knob {
     /// How the stored value is shown.
     pub scale: Scale,
     /// The unit after the number, with its leading space.
-    pub unit: &'static str,
+    pub unit: Cow<'static, str>,
     /// Decimals shown; `None` shows three significant digits.
     pub decimals: Option<usize>,
     /// What the field shows for zero instead of a number and the unit, if anything.
@@ -273,7 +567,7 @@ impl Knob {
             log: false,
             smallest: 0.0,
             scale: Scale::Plain,
-            unit,
+            unit: Cow::Borrowed(unit),
             decimals: Some(decimals),
             zero: None,
         }
@@ -289,7 +583,7 @@ impl Knob {
             log: true,
             smallest,
             scale: Scale::Plain,
-            unit,
+            unit: Cow::Borrowed(unit),
             decimals: None,
             zero: None,
         }
@@ -354,6 +648,256 @@ impl Knob {
     }
 }
 
+/// How a panel shows one numeric field of the core's range table.
+///
+/// The field's bounds, scale (linear or logarithmic, with its smallest step), default
+/// and unit come from the [`Ranges`] of the camera, keyed by the field's path in the
+/// preset file; the dial adds what the panel chooses: a display scale such as percent
+/// or milliseconds with the unit that goes with it, the decimals, and a word for zero.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dial {
+    /// The field's key in the range table, such as `bend.rail.load_ma`.
+    pub key: &'static str,
+    /// How the stored value is shown.
+    pub scale: Scale,
+    /// The unit shown after the number, with its leading space; `None` shows the table's.
+    pub unit: Option<&'static str>,
+    /// Decimals shown; `None` shows three significant digits.
+    pub decimals: Option<usize>,
+    /// What the field shows for zero instead of a number and the unit, if anything.
+    pub zero: Option<&'static str>,
+}
+
+impl Dial {
+    /// The field `key` shown as stored, in the table's unit, with three significant digits.
+    #[must_use]
+    pub const fn new(key: &'static str) -> Self {
+        Self {
+            key,
+            scale: Scale::Plain,
+            unit: None,
+            decimals: None,
+            zero: None,
+        }
+    }
+
+    /// The same dial showing the value through `scale`, in `unit`.
+    #[must_use]
+    pub const fn shown(mut self, scale: Scale, unit: &'static str) -> Self {
+        self.scale = scale;
+        self.unit = Some(unit);
+        self
+    }
+
+    /// The same dial showing `unit` instead of the table's, as for a ratio shown as a factor.
+    #[must_use]
+    pub const fn unit(mut self, unit: &'static str) -> Self {
+        self.unit = Some(unit);
+        self
+    }
+
+    /// The same dial with `decimals` decimals.
+    #[must_use]
+    pub const fn decimals(mut self, decimals: usize) -> Self {
+        self.decimals = Some(decimals);
+        self
+    }
+
+    /// The same dial showing `text` for zero.
+    #[must_use]
+    pub const fn zero_reads(mut self, text: &'static str) -> Self {
+        self.zero = Some(text);
+        self
+    }
+
+    /// The field's numeric range in `ranges`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the table has no numeric range under the dial's key: a panel naming a
+    /// field the core does not know is a bug.
+    #[must_use]
+    pub fn number(self, ranges: &Ranges) -> &Number {
+        ranges
+            .get(self.key)
+            .and_then(random::Range::number)
+            .unwrap_or_else(|| panic!("the range table has no numeric range {:?}", self.key))
+    }
+
+    /// The value the preset holds when it does not write the field: the camera's own for an override.
+    ///
+    /// # Panics
+    ///
+    /// Panics as [`Dial::number`] does.
+    #[must_use]
+    pub fn default(self, ranges: &Ranges) -> f64 {
+        self.number(ranges).default
+    }
+
+    /// The knob over the field's range, shown as the dial says.
+    ///
+    /// The bounds are the table's through the display scale (a loss in parts per million
+    /// turns them round), the slider is logarithmic where the table's scale is, down to
+    /// its smallest step, and the unit is the dial's or the table's.
+    ///
+    /// # Panics
+    ///
+    /// Panics as [`Dial::number`] does.
+    #[must_use]
+    pub fn knob(self, ranges: &Ranges) -> Knob {
+        let range = ranges
+            .get(self.key)
+            .unwrap_or_else(|| panic!("the range table has no range {:?}", self.key));
+        let number = self.number(ranges);
+        let (low, high) = (self.scale.show(number.min), self.scale.show(number.max));
+        let (log, smallest) = match number.scale {
+            random::Scale::Linear => (false, 0.0),
+            random::Scale::Log { smallest } => (true, self.scale.show(smallest)),
+            random::Scale::LogLoss { smallest } => (true, self.scale.show(1.0 - smallest)),
+        };
+        let unit = match (self.unit, range.unit()) {
+            (Some(unit), _) => Cow::Borrowed(unit),
+            (None, "") => Cow::Borrowed(""),
+            (None, unit) => Cow::Owned(format!(" {unit}")),
+        };
+        Knob {
+            range: low.min(high)..=low.max(high),
+            log,
+            smallest,
+            scale: self.scale,
+            unit,
+            decimals: self.decimals,
+            zero: self.zero,
+        }
+    }
+}
+
+/// Every knob of the panels over a field of the range table, the processor's radii in pixels of a frame one pixel wide.
+#[must_use]
+pub fn dials() -> Vec<Dial> {
+    let mut dials = Vec::with_capacity(96);
+    dials.extend(optics::DIALS);
+    dials.extend(sensor::DIALS);
+    dials.extend(clocks::DIALS);
+    dials.extend(afe::DIALS);
+    dials.extend(bus::DIALS);
+    dials.extend(reclock::DIALS);
+    dials.extend(isp::Field::ALL.map(isp::Field::dial));
+    dials.extend(memory::DIALS);
+    dials.extend(rail::DIALS);
+    dials
+}
+
+/// A knob a panel drew in one pass, with the key of the field it shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawn {
+    /// The field's key in the range table.
+    pub key: &'static str,
+    /// The knob as drawn.
+    pub knob: Knob,
+}
+
+/// What a block header's dice or reset asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Ask {
+    /// Roll the block anew at the bench's severity band.
+    Roll(Block),
+    /// Switch the block off and return it to the panel's fresh values.
+    Reset(Block),
+}
+
+/// What the panels share in one pass: the range table, the band, the block to reveal.
+///
+/// The bench makes every knob of the panels from the camera's [`Ranges`] and keeps a
+/// list of them ([`Bench::drawn`]), and collects what a block header's dice or reset
+/// asked for ([`Bench::asked`]), which the app carries out once the panels are drawn.
+#[derive(Debug)]
+pub struct Bench<'a> {
+    ranges: &'a Ranges,
+    band: Band,
+    reveal: Option<Target>,
+    asked: Option<Ask>,
+    drawn: Vec<Drawn>,
+}
+
+impl<'a> Bench<'a> {
+    /// A bench over `ranges`, rolling within `band`, scrolling to `reveal` if given.
+    #[must_use]
+    pub fn new(ranges: &'a Ranges, band: Band, reveal: Option<Target>) -> Self {
+        Self {
+            ranges,
+            band,
+            reveal,
+            asked: None,
+            drawn: Vec::with_capacity(96),
+        }
+    }
+
+    /// The camera's range table.
+    #[must_use]
+    pub fn ranges(&self) -> &'a Ranges {
+        self.ranges
+    }
+
+    /// The severity band the dice roll within.
+    #[must_use]
+    pub fn band(&self) -> Band {
+        self.band
+    }
+
+    /// The knob of `dial`, recorded as drawn in this pass.
+    pub fn knob(&mut self, dial: &Dial) -> Knob {
+        let knob = dial.knob(self.ranges);
+        self.drawn.push(Drawn {
+            key: dial.key,
+            knob: knob.clone(),
+        });
+        knob
+    }
+
+    /// The value the preset holds when it does not write the field of `dial`.
+    #[must_use]
+    pub fn default(&self, dial: &Dial) -> f64 {
+        dial.default(self.ranges)
+    }
+
+    /// Whether the inspector scrolls to `target` in this pass.
+    #[must_use]
+    pub fn reveals(&self, target: Target) -> bool {
+        self.reveal == Some(target)
+    }
+
+    /// Scrolls the inspector so that the next widget is at the top, if this pass reveals `block`.
+    pub fn reveal(&self, ui: &mut Ui, block: Block) {
+        if self.reveals(Target::Block(block)) {
+            ui.scroll_to_cursor(Some(Align::TOP));
+        }
+    }
+
+    /// Records that a block's dice or reset was clicked.
+    pub fn ask(&mut self, ask: Ask) {
+        self.asked = Some(ask);
+    }
+
+    /// What a block header's dice or reset asked for in this pass, if anything.
+    #[must_use]
+    pub fn asked(&self) -> Option<Ask> {
+        self.asked
+    }
+
+    /// The knobs drawn in this pass, in order.
+    #[must_use]
+    pub fn drawn(&self) -> &[Drawn] {
+        &self.drawn
+    }
+
+    /// Takes the knobs drawn in this pass.
+    #[must_use]
+    pub fn take_drawn(&mut self) -> Vec<Drawn> {
+        std::mem::take(&mut self.drawn)
+    }
+}
+
 /// A slider with a numeric field over `value`, shown through `knob`.
 ///
 /// The stored value changes only when the user moves the slider or types a number,
@@ -380,7 +924,7 @@ pub fn knob(ui: &mut Ui, value: &mut f64, knob: &Knob) -> Response {
             .custom_formatter(|shown, _| knob.format(shown))
             .custom_parser(|text| knob.parse(text))
     } else {
-        let slider = slider.suffix(knob.unit);
+        let slider = slider.suffix(knob.unit.as_ref());
         match knob.decimals {
             Some(_) => slider,
             None => slider.custom_formatter(|shown, _| significant(shown, 3)),
@@ -545,41 +1089,138 @@ pub fn header(
     .inner
 }
 
-/// A bend panel's title with its power switch, the switch's position named beside it.
+/// A bend panel's title with its dice and reset, and its power switch with its position named.
 ///
 /// `part` names what the switch moves, such as "IR-cut filter", and `positions` its
-/// off and on positions, such as "seated" and "pulled".
+/// off and on positions, such as "seated" and "pulled". The title is the block's.
 pub fn bend_header(
     ui: &mut Ui,
-    text: &str,
+    bench: &mut Bench<'_>,
+    block: Block,
     on: &mut bool,
     part: &str,
     positions: [&str; 2],
 ) -> Response {
+    bench.reveal(ui, block);
     ui.horizontal(|ui| {
-        title(ui, text);
+        title(ui, block.title());
+        tools(ui, bench, block);
         named_power(ui, on, part, positions)
     })
     .inner
 }
 
-/// A bend block's subsection label with its power switch, as [`bend_header`] for a panel.
+/// A bend panel's title with its dice and reset and a plain power switch, `hover` naming it.
+pub fn plain_bend_header(
+    ui: &mut Ui,
+    bench: &mut Bench<'_>,
+    block: Block,
+    on: &mut bool,
+    hover: &str,
+) -> Response {
+    bench.reveal(ui, block);
+    ui.horizontal(|ui| {
+        title(ui, block.title());
+        tools(ui, bench, block);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            power(ui, on, hover)
+        })
+        .inner
+    })
+    .inner
+}
+
+/// A panel's title with the dice and reset of the block it is, for a panel without a switch.
+pub fn tools_header(ui: &mut Ui, bench: &mut Bench<'_>, block: Block) {
+    bench.reveal(ui, block);
+    ui.horizontal(|ui| {
+        title(ui, block.title());
+        tools(ui, bench, block);
+    });
+}
+
+/// A bend block's subsection label with its dice, reset and power switch, as [`bend_header`] for a panel.
 ///
 /// For a bend with a section of its own inside another stage's panel, such as the
 /// sensor bend in the sensor panel.
 pub fn block_header(
     ui: &mut Ui,
-    text: &str,
+    bench: &mut Bench<'_>,
+    block: Block,
     on: &mut bool,
     part: &str,
     positions: [&str; 2],
 ) -> Response {
     ui.add_space(SECTION_GAP);
+    bench.reveal(ui, block);
     ui.horizontal(|ui| {
-        section_label(ui, text);
+        section_label(ui, block.title());
+        tools(ui, bench, block);
         named_power(ui, on, part, positions)
     })
     .inner
+}
+
+/// A block's dice and reset, after its title; a click is recorded on the bench.
+fn tools(ui: &mut Ui, bench: &mut Bench<'_>, block: Block) {
+    ui.spacing_mut().item_spacing.x = theme::GRID * 0.5;
+    let subject = block.subject();
+    let roll = format!(
+        "Roll {subject} anew at the {} severity; everything else stays as it is",
+        bench.band()
+    );
+    if dice(ui, &roll).clicked() {
+        bench.ask(Ask::Roll(block));
+    }
+    let reset = format!(
+        "Reset {subject}: switched off and back to the panel's fresh values, its section out of the preset"
+    );
+    if ui
+        .add(Button::new("↺").small())
+        .on_hover_text(reset)
+        .clicked()
+    {
+        bench.ask(Ask::Reset(block));
+    }
+}
+
+/// Edge of the dice's face, in points.
+const DICE_SIZE: f32 = theme::GRID * 2.25;
+
+/// A small die, the button that rolls a block anew; `hover` says what it rolls.
+pub fn dice(ui: &mut Ui, hover: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(DICE_SIZE, DICE_SIZE), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, "Roll"));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let visuals = ui.style().interact(&response);
+        let colour = if response.hovered() {
+            theme::ACCENT
+        } else {
+            theme::TEXT
+        };
+        let face = rect.shrink(1.0);
+        painter.rect(
+            face,
+            CornerRadius::same(3),
+            visuals.weak_bg_fill,
+            Stroke::new(1.0, colour),
+            StrokeKind::Inside,
+        );
+        // Five pips, as a die's five face.
+        let reach = face.width() * 0.25;
+        let pip = face.width() * 0.09;
+        for (x, y) in [
+            (-1.0, -1.0),
+            (1.0, -1.0),
+            (0.0, 0.0),
+            (-1.0, 1.0),
+            (1.0, 1.0),
+        ] {
+            painter.circle_filled(face.center() + egui::vec2(x, y) * reach, pip, colour);
+        }
+    }
+    response.on_hover_text(hover)
 }
 
 /// A power switch at the right of the row with its position named beside it.

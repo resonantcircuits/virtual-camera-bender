@@ -11,7 +11,9 @@
 //! through the preview simulator ([`video`]) and exported through a fresh full-size
 //! simulator on a background thread ([`export`]). The [`gallery`] shows every preset
 //! for the camera rendered on the loaded image, the worker rendering its thumbnails
-//! behind the previews. The binary `vcb-app` calls [`run`].
+//! behind the previews. The Randomize bar and the blocks' dice roll presets through the
+//! core's roller ([`roll`]), and Back returns to the preset before a roll. The binary
+//! `vcb-app` calls [`run`]; [`offscreen`] draws the window without a display.
 //!
 //! The modules are public so the pure parts (preset building, job coalescing, the
 //! frame cache, the export job, shortcuts, view geometry, camera discovery, the
@@ -27,9 +29,11 @@ pub mod export;
 pub mod gallery;
 pub mod icon;
 pub mod io;
+pub mod offscreen;
 pub mod panels;
 pub mod presets;
 pub mod render;
+pub mod roll;
 pub mod shortcuts;
 pub mod theme;
 pub mod video;

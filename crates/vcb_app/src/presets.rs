@@ -78,32 +78,54 @@ pub struct Entry {
 ///
 /// `path` is the file that "Save" writes; it is set when the preset was opened through
 /// a dialog or saved, and left empty for presets picked from the shipped list, so that
-/// saving one of those asks for a new file instead of overwriting the original.
+/// saving one of those asks for a new file instead of overwriting the original. A
+/// rolled camera exists in no file: it has no saved state and counts as edited until
+/// it is saved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Current {
     /// The file "Save" writes, if any.
     pub path: Option<PathBuf>,
-    /// The name shown in the preset picker.
+    /// The name shown in the preset picker, and the file name "Save" suggests.
     pub name: String,
-    /// The preset as loaded or last saved, to tell whether it has been edited.
-    pub saved: Preset,
+    /// The preset as loaded or last saved, to tell whether it has been edited; `None` for a roll.
+    pub saved: Option<Preset>,
 }
 
 impl Current {
-    /// Describes an unsaved preset called `name`.
+    /// Describes a preset called `name`, unedited as `preset` is, that "Save" asks a file for.
     #[must_use]
     pub fn unsaved(name: impl Into<String>, preset: &Preset) -> Self {
         Self {
             path: None,
             name: name.into(),
-            saved: preset.clone(),
+            saved: Some(preset.clone()),
         }
     }
 
-    /// Whether `preset` differs from the preset as loaded or last saved.
+    /// Describes a rolled camera called `name`, which no file holds yet.
+    #[must_use]
+    pub fn rolled(name: impl Into<String>) -> Self {
+        Self {
+            path: None,
+            name: name.into(),
+            saved: None,
+        }
+    }
+
+    /// Whether `preset` differs from the preset as loaded or last saved, or was never saved.
     #[must_use]
     pub fn is_edited(&self, preset: &Preset) -> bool {
-        self.saved != *preset
+        self.saved.as_ref() != Some(preset)
+    }
+
+    /// What the preset picker adds to the name: nothing, `" (edited)"` or `" (unsaved)"` for a roll.
+    #[must_use]
+    pub fn state(&self, preset: &Preset) -> &'static str {
+        match &self.saved {
+            None => " (unsaved)",
+            Some(saved) if saved != preset => " (edited)",
+            Some(_) => "",
+        }
     }
 }
 
