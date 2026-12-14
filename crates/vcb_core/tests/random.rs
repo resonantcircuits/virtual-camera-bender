@@ -5,19 +5,21 @@
 //! preset that validates, round-trips through TOML and renders; a family or section
 //! roll leaves the rest of the preset and its seed byte for byte; rolls grow worse from
 //! gentle to wrecked on average; no roll patches in more compounding sections than its
-//! band's cap; names and descriptions are valid and vary.
+//! band's cap; names and descriptions are valid and vary. Rolled hands for a video
+//! (`random::roll_drift`) validate, wander more the worse the band and jog rarely.
 
 #![cfg(feature = "serde")]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use vcb_core::bus::{Function, Target};
+use vcb_core::drift::Hands;
 use vcb_core::preset::{
     AddressFault, AfeBend, BusBend, ClockBend, DataFault, FaultKind, IspOverride, LeakBend,
     MemoryBend, OpticsBend, RailBend, ReclockBend, ResetBend, Resolution, SensorBend,
     SensorOverride, SerialBend,
 };
-use vcb_core::random::{self, Band, Family, Kind, Number, Scale, Scope, Section};
+use vcb_core::random::{self, Band, Family, Kind, Number, Ranges, Scale, Scope, Section};
 use vcb_core::{Camera, Preset, Scene, Simulator};
 
 /// Width of the synthetic scene the rolls render.
@@ -1044,5 +1046,97 @@ fn a_range_interpolates_in_its_scale() {
         let value = log.at(f64::from(step) / 10.0);
         assert!(value > previous);
         previous = value;
+    }
+}
+
+#[test]
+fn rolled_hands_validate_and_lie_within_their_ranges() {
+    let ranges = Ranges::new(&camera());
+    let drift = ranges.drift();
+    for band in Band::ALL {
+        for seed in 1..=200 {
+            let hands = random::roll_drift(seed, band);
+            assert_eq!(hands, random::roll_drift(seed, band), "{band} {seed}");
+            for (field, number, value) in [
+                ("wander_frac", drift.wander_frac, hands.wander_frac),
+                ("speed_hz", drift.speed_hz, hands.speed_hz),
+                ("jog_hz", drift.jog_hz, hands.jog_hz),
+            ] {
+                assert!(number.contains(value), "{band} {seed}: {field} = {value}");
+            }
+            let mut preset = Preset::new("a520");
+            preset.drift = Some(hands);
+            preset
+                .validate()
+                .unwrap_or_else(|error| panic!("{band} {seed}: {error}"));
+            assert!(!hands.is_inert(), "{band} {seed}: rolled hands move");
+        }
+    }
+    assert_ne!(
+        random::roll_drift(1, Band::Broken),
+        random::roll_drift(2, Band::Broken),
+        "another seed, other hands"
+    );
+}
+
+#[test]
+fn rolled_hands_wander_further_the_worse_the_band_and_jog_rarely() {
+    let rolls = 400;
+    let mut wander = Vec::new();
+    let mut jogging = Vec::new();
+    for band in BANDS {
+        let hands: Vec<_> = (1..=rolls)
+            .map(|seed| random::roll_drift(seed, band))
+            .collect();
+        wander.push(hands.iter().map(|hands| hands.wander_frac).sum::<f64>() / rolls as f64);
+        let jogs: Vec<f64> = hands
+            .iter()
+            .map(|hands| hands.jog_hz)
+            .filter(|&jog_hz| jog_hz > 0.0)
+            .collect();
+        jogging.push(jogs.len() as f64 / rolls as f64);
+        // A jog turns a bend into another, so even a wrecked camera's come seconds apart.
+        let fastest = jogs.iter().copied().fold(0.0, f64::max);
+        assert!(fastest <= 0.2, "{band}: a jog every {} s", 1.0 / fastest);
+        // The speed sets the kind of motion, not the damage: it spreads over its range.
+        let speeds: BTreeSet<u64> = hands
+            .iter()
+            .map(|hands| (hands.speed_hz * 100.0).round() as u64)
+            .collect();
+        assert!(speeds.len() > 20, "{band}: speeds {speeds:?}");
+    }
+    assert!(
+        wander.windows(2).all(|pair| pair[0] < pair[1]),
+        "the wander grows from gentle to wrecked: {wander:?}"
+    );
+    assert!(
+        jogging.windows(2).all(|pair| pair[0] < pair[1]),
+        "jogs grow likelier from gentle to wrecked: {jogging:?}"
+    );
+    assert!(
+        jogging.iter().all(|&share| share > 0.0 && share < 0.6),
+        "most rolled hands only wander: {jogging:?}"
+    );
+}
+
+#[test]
+fn rolled_hands_move_the_knobs_of_a_rolled_camera() {
+    let camera = camera();
+    for seed in [3, 42, 977] {
+        let mut preset = random::roll(&camera, seed, Scope::All, Band::Broken);
+        let still = preset.clone();
+        preset.drift = Some(random::roll_drift(seed, Band::Broken));
+        assert_eq!(
+            Preset {
+                drift: None,
+                ..preset.clone()
+            },
+            still,
+            "the hands change nothing of the camera"
+        );
+        let mut hands = Hands::new(&camera, &preset);
+        assert_eq!(hands.at(0.0), preset, "the take starts at the preset");
+        let moved = (1..=20).any(|step| hands.at(f64::from(step) * 0.5).bend != preset.bend);
+        assert!(moved, "seed {seed}: the hands move the camera's knobs");
     }
 }

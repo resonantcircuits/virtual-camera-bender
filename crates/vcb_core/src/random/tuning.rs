@@ -477,3 +477,19 @@ pub(crate) const LEAK_TINTS: [([f64; 3], f64); 4] = [
 
 /// Chance that a leak carries no near infrared, a white glow instead of daylight's pink.
 pub(crate) const LEAK_DARK_NIR: f64 = 0.25;
+
+/// Chance that rolled hands jog at all, at severity 0 and 1.
+///
+/// A jog flips a switch or moves a probe, which turns a bend into another at once, so
+/// most rolled hands only wander; a wrecked camera's bender jogs about half the time.
+pub(crate) const DRIFT_JOG_CHANCE: [f64; 2] = [0.1, 0.5];
+
+/// Fraction of the jog rate's clean-to-destroyed curve a roll reaches at severity 1.
+///
+/// Half way along the range's 0.02 to 1 Hz on its logarithmic scale is about 0.14 Hz,
+/// a jog every seven seconds: often enough to see in a short clip, rare enough that a
+/// bend holds between jogs.
+pub(crate) const DRIFT_JOG_REACH: f64 = 0.5;
+
+/// Significant digits of a rolled `[drift]` value.
+pub(crate) const DRIFT_DIGITS: usize = 2;
