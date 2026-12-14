@@ -9,6 +9,9 @@
 //! - `vcb inspect --preset <file>` prints the derived readout timing and sensor size.
 //! - `vcb presets` lists the presets in a directory, each with its camera, readout,
 //!   bends and description.
+//! - `vcb roll --out <dir>` rolls random presets (`vcb_core::random`) and writes one
+//!   preset file each, named after the rolled camera; with `--from <preset>` it re-rolls
+//!   one family or section of an existing preset.
 //!
 //! `render`, `render-video`, `sheet` and `inspect` take the same preset overrides:
 //! `--mode`, `--resolution`, `--long-edge <px>` (a match-input sensor at most that
@@ -21,6 +24,7 @@
 //! to stderr and is controlled by `RUST_LOG`.
 
 mod render_video;
+mod roll;
 mod sheet;
 
 use std::fs;
@@ -38,6 +42,7 @@ use vcb_core::{Camera, Preset, Simulator, Timing};
 use vcb_io::Format;
 
 use crate::render_video::RenderVideoArgs;
+use crate::roll::RollArgs;
 use crate::sheet::SheetArgs;
 
 #[global_allocator]
@@ -63,6 +68,8 @@ enum Command {
     Inspect(InspectArgs),
     /// List the presets in a directory.
     Presets(PresetsArgs),
+    /// Roll random presets and write them as preset files.
+    Roll(RollArgs),
 }
 
 #[derive(Debug, Args)]
@@ -194,6 +201,7 @@ fn main() -> ExitCode {
         Command::Sheet(args) => sheet::run(&args),
         Command::Inspect(args) => inspect(&args),
         Command::Presets(args) => list_presets(&args),
+        Command::Roll(args) => roll::run(&args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

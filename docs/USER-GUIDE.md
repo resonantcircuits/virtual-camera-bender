@@ -397,6 +397,40 @@ shows its progress, rate, time left and a Cancel button, and a cancelled export
 removes its unfinished file. "Save preset" (Cmd+S) and "Save as…" (Shift+Cmd+S)
 write the preset as TOML; the shipped presets are never overwritten.
 
+## Rolling presets on the command line
+
+`vcb roll` rolls random cameras outside the app: each roll is a bender's session, a
+coherent set of bends with physical values drawn from their knobs' ranges under one
+severity, written as an ordinary preset file that the app's preset picker, the
+gallery and every `vcb` command load like a shipped one.
+
+```sh
+vcb roll --out rolls --severity broken --count 8 --seed 42
+```
+
+writes eight files to `rolls/`, created if missing, each named after its rolled camera
+(`a520-haunted-brick-61.toml`) and carrying a description that starts with that name
+and says what the camera holds. Its first line is a comment with the command that rolls
+it again. `--severity` is `gentle` (a photograph with one thing wrong), `broken`
+(strong damage over a scene that reads), `wrecked` (the scene barely survives) or
+`explore` (any of them, the default). `--family` keeps the roll to one stage of the
+camera: `optics`, `sensor`, `readout`, `afe`, `bus`, `clock`, `power`, `memory` or
+`processor`; the default `all` picks a story of what the bender did and rolls its
+sections. Each roll takes the next seed after `--seed`, which is also the preset's
+noise seed; without `--seed` the seed comes from the clock and the first line of the
+output prints it. `--camera` names the camera file (default `a520`), found as the other
+commands find it.
+
+`--from <preset>` re-rolls part of an existing preset and keeps everything else, its
+noise seed included: `--family power` rebuilds the rail, `--section leak` the light
+leak alone (`bus`, `clocks`, `afe`, `optics`, `sensor`, `rail`, `clock`, `memory`,
+`reset`, `serial`, `leak` or `processor`). The file is named after the source, the part
+and the seed (`a520-hpf-rail-7.toml`), and its description is written anew.
+
+A roll never overwrites a different preset: if the output folder already holds another
+file of the same name, the new one takes a suffix (`-2`). `vcb presets --dir rolls` lists
+the results and `vcb sheet` renders them side by side.
+
 ## Shortcuts
 
 | Key | Action |

@@ -5,6 +5,26 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Stage 23b
+
+The roller on the command line.
+
+#### Added
+
+- `vcb roll --out <dir>` rolls random presets with `vcb_core::random` and writes one
+  ordinary preset file each, named after the rolled camera (`a520-dusty-box-41.toml`),
+  with its description and a first comment line giving the command that repeats it.
+  `--family all|optics|sensor|readout|afe|bus|clock|power|memory|processor` (default
+  `all`), `--severity gentle|broken|wrecked|explore` (default `explore`), `--seed`
+  (default: drawn from the clock, from 1 to 999,999, and printed so the run can be
+  repeated), `--count` (each roll takes the next seed), `--camera` (default `a520`) and
+  `--camera-dir`. `--from <preset>` with `--family` or `--section` re-rolls that part of
+  an existing preset and keeps the rest and its noise seed byte for byte, writing
+  `<source>-<part>-<seed>.toml` with a description of what it now holds. Names are
+  unique within a run, and a file of the same name holding a different preset is kept:
+  the roll takes a suffix (`-2`). The output loads in `vcb presets`, `vcb sheet` and
+  every other command.
+
 ### Stage 22d
 
 The models of stage 22b get their controls, three presets and the guide.

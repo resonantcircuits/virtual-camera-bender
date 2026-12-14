@@ -72,6 +72,20 @@ period and frame rate of the virtual sensor:
 vcb inspect --preset presets/a520-hpf.toml --input samples/sample-01.jpg
 ```
 
+Roll random cameras: each roll is a coherent set of bends with physical values drawn
+from their knobs' ranges under one severity (`gentle`, `broken`, `wrecked` or
+`explore`), written as an ordinary preset file named after the rolled camera, with a
+description of what it holds. `--family` keeps a roll to one stage (`optics`, `sensor`,
+`readout`, `afe`, `bus`, `clock`, `power`, `memory`, `processor`); `--from <preset>`
+with `--family` or `--section` re-rolls that part of an existing preset and keeps the
+rest. Without `--seed` the seed comes from the clock and is printed, so a run can be
+repeated:
+
+```sh
+vcb roll --out rolls --severity broken --count 8 --seed 42
+vcb sheet rolls.png --input samples/sample-01.jpg --long-edge 300 --preset rolls/*.toml
+```
+
 `vcb presets` lists the preset files and their bends. Every rendering command and
 `inspect` accept `--mode still|movie`, `--resolution match-input|native`,
 `--long-edge <px>` (a match-input sensor at most that long, so the bends read at the
