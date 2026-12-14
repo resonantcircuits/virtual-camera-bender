@@ -7,9 +7,10 @@
 # outlined in white with black trails beside them, along the readout lines (vertically in a
 # portrait still). An even lag subtracts the same colour of the mosaic, which keeps the relief
 # grey; an odd lag subtracts the neighbouring colour and floods the frame green. At 100 % nothing
-# is left but the edges; at 50 % the scene keeps its colours under the relief. The lag is
-# counted in the processor's pixel periods, so previews and the gallery, with fewer pixels a
-# line, show a wider echo.
+# is left but the edges; at 50 % the scene keeps its colours under the relief. The lag is a
+# delay in time, counted in the camera's own pixel periods, and a smaller sensor reads the
+# colour of the mosaic the native lag reaches, so previews and the gallery show the native
+# relief downscaled.
 # Tuned by eye on samples/sample-01.jpg and the pan clip: docs/research/milestone5-tuning-notes.md.
 camera = "a520"
 description = "The CDS reset sample landing ten pixels late: an embossed derivative with negative trails."

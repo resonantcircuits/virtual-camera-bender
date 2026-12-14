@@ -5,9 +5,10 @@
 # at the 121 kHz offset: about ten bands across each line, orange and blue in turn, a colour
 # moire where a carrier near the pixel clock would draw grey stripes. The carrier makes a whole
 # 1798 cycles per still line, so the bands would stand level from line to line; phase_skew steps
-# it a hundredth of a cycle per line and tilts them into a diagonal moire. A second oscillator, a
-# 30 Hz square, swings the programmable gain by a quarter either way: the exposure pumps in
-# blocks along the readout lines, about seven across a still, two per movie frame. The movie
+# it a hundredth of a cycle per line and tilts them into a diagonal moire. The same carrier also
+# reaches the programmable gain and swings it by a quarter either way with the same skew, so the
+# gain pumps in step with the input: it raises the colour the carrier lifts and lowers the other,
+# and the orange and blue bands deepen along the same tilt, strongest in the bright sky. The movie
 # readout's longer line is not a whole number of carrier cycles, so there the bands step a sixth
 # of their period per line and the moire turns into a finer hatch; previews and the gallery,
 # whose pixel clock is slower, alias the carrier into another hatch of their own.
@@ -22,6 +23,6 @@ resolution = "native"
 
 [bend.afe]
 inject = { wave = "square", freq_hz = 13_621_212.12, amplitude_v = 0.02, phase_skew = 0.01 }  # PROVISIONAL, by eye: 50 mV clips the troughs to black stripes; 0.18 cycles a line, the legacy skew, hatches the frame grey
-gain_mod = { wave = "square", freq_hz = 30.0, depth = 0.25 }  # PROVISIONAL, by eye: the gain's own slow oscillator; at the carrier's frequency it lays level bands across the tilted ones instead
+gain_mod = { wave = "square", freq_hz = 13_621_212.12, depth = 0.25, phase_skew = 0.01 }  # PROVISIONAL: the legacy preset's 0.25 from the injection's carrier; by eye 0.15 softer, 0.4 bolder; without the skew it lays level bands across the tilted ones, a plaid
 cds_lag_px = 0.0
 cds_mix = 0.0

@@ -493,7 +493,10 @@ pub struct AfeBend {
     /// An oscillator modulating the programmable gain.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub gain_mod: Option<GainMod>,
-    /// Delay of the CDS reset sample in pixel periods; 0 is the correct clamp timing.
+    /// Delay of the CDS reset sample in pixel periods of the camera's own clock.
+    ///
+    /// 0 is the correct clamp timing. The delay is a time, so it spans the same share
+    /// of a line at every resolution.
     pub cds_lag_px: f64,
     /// Fraction of the delayed level the late reset sample subtracts, in `[0, 1]`.
     pub cds_mix: f64,

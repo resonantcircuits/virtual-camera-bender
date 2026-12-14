@@ -71,6 +71,7 @@ fn full_preset() -> Preset {
             wave: Wave::Sine,
             freq_hz: 30.0,
             depth: 0.2,
+            phase_skew: -0.02,
         }),
         cds_lag_px: 1.5,
         cds_mix: 0.4,
@@ -303,12 +304,17 @@ fn analog_bends_parse_as_inline_tables_with_defaults() {
     let inject = afe.inject.unwrap();
     assert_eq!(inject.wave, Wave::Noise);
     assert!(inject.phase_skew.abs() < f64::EPSILON);
-    assert_eq!(afe.gain_mod.unwrap().wave, Wave::Sine);
+    let gain_mod = afe.gain_mod.unwrap();
+    assert_eq!(gain_mod.wave, Wave::Sine);
+    assert!(
+        gain_mod.phase_skew.abs() < f64::EPSILON,
+        "a gain modulation without a skew is level"
+    );
 }
 
 #[test]
 fn analog_bend_validation_rejects_unphysical_values() {
-    let broken: [fn(&mut Preset); 5] = [
+    let broken: [fn(&mut Preset); 6] = [
         |p| p.bend.clocks.as_mut().unwrap().v_stall_lines = 0.5,
         |p| p.bend.clocks.as_mut().unwrap().h_shift_frac = 1.5,
         |p| p.bend.afe.as_mut().unwrap().cds_mix = -0.1,
@@ -316,6 +322,11 @@ fn analog_bend_validation_rejects_unphysical_values() {
         |p| {
             if let Some(gain_mod) = p.bend.afe.as_mut().unwrap().gain_mod.as_mut() {
                 gain_mod.depth = 1.5;
+            }
+        },
+        |p| {
+            if let Some(gain_mod) = p.bend.afe.as_mut().unwrap().gain_mod.as_mut() {
+                gain_mod.phase_skew = f64::INFINITY;
             }
         },
     ];

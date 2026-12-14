@@ -4,9 +4,11 @@
 //! waveform at the AFE input, before the programmable gain, at a frequency in hertz
 //! and an amplitude in volts; next to the frequency the panel shows how many lines of
 //! the current readout one cycle spans, which sets the spacing of the bands. A second
-//! oscillator modulates the gain by a relative depth. The correlated double sampler's
-//! reset sample can be taken late by a number of pixel periods, subtracting a fraction
-//! of an earlier level, which echoes every edge. [`AfePanel`] keeps every value while
+//! oscillator modulates the gain by a relative depth. Each oscillator has a phase skew
+//! per line, which tilts its bands; at one frequency and one skew the two run in step,
+//! as one carrier would. The correlated double sampler's reset sample can be taken
+//! late by a number of the camera's own pixel periods, subtracting a fraction of an
+//! earlier level, which echoes every edge. [`AfePanel`] keeps every value while
 //! a part, or the whole bend, is switched off.
 //!
 //! At the end of the panel the "Reset gate" block sets the preset's `[bend.reset]`
@@ -121,6 +123,7 @@ impl Default for AfePanel {
                 wave: Wave::Sine,
                 freq_hz: 60.0,
                 depth: 0.2,
+                phase_skew: 0.0,
             },
             cds_lag_px: 0.0,
             cds_mix: 0.0,
@@ -279,6 +282,14 @@ impl AfePanel {
                     &mut gain_mod.depth,
                     &DEPTH,
                 );
+                panels::knob_row(
+                    ui,
+                    &mut edit,
+                    "Phase skew",
+                    "Extra phase step per line in cycles, which tilts the gain's bands; at the injected oscillator's frequency and skew one carrier drives both",
+                    &mut gain_mod.phase_skew,
+                    &SKEW,
+                );
             });
         });
         edit
@@ -292,7 +303,7 @@ impl AfePanel {
                 ui,
                 &mut edit,
                 "Reset lag",
-                "Delay of the reset sample in pixel periods; 0 is correct timing",
+                "Delay of the reset sample in pixel periods of the camera's own clock, at every resolution, so previews show the native echo; an even delay subtracts the same colour of the mosaic, an odd one the other; 0 is correct timing",
                 &mut self.cds_lag_px,
                 &LAG,
             );
