@@ -723,7 +723,7 @@ impl App {
         self.shown.as_ref().and_then(|shown| shown.hold.as_ref())
     }
 
-    /// Whether the frame on screen is the full render of the current preset.
+    /// Whether the frame on screen is the full render of the current preset, and of the chosen video frame.
     #[must_use]
     pub fn shows_full_render(&self) -> bool {
         self.full_on_screen().is_some()
@@ -806,10 +806,20 @@ impl App {
         None
     }
 
-    /// The frame on screen if it is the full render of the current preset.
+    /// The frame on screen if it is the full render of the current preset and scene.
+    ///
+    /// While a newly chosen video frame is decoded, the render on screen is still the
+    /// last frame's, so it is not the full render of the chosen one.
     fn full_on_screen(&self) -> Option<&Shown> {
+        let chosen = self
+            .video
+            .as_ref()
+            .is_none_or(|video| video.loaded == video.index);
         self.shown.as_ref().filter(|shown| {
-            !shown.preview && self.generations.is_latest(shown.generation) && self.settle.is_none()
+            chosen
+                && !shown.preview
+                && self.generations.is_latest(shown.generation)
+                && self.settle.is_none()
         })
     }
 

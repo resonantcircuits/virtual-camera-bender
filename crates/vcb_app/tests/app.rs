@@ -1,14 +1,17 @@
-//! The app takes in renders while its window is hidden, and the screenshot switch fires.
+//! The app takes in renders while its window is hidden, the screenshot switch fires, and
+//! a video frame still being decoded is not taken for its full render.
 //!
 //! eframe calls only `App::logic` while the window is occluded, minimised, or its
 //! redraws are withheld; these tests drive the app the same way, with no ui pass.
+
+mod common;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::App as _;
 use eframe::egui::{self, RawInput, ViewportCommand};
-use vcb_app::app::{App, Setup};
+use vcb_app::app::{App, Command, Setup};
 use vcb_app::render::Generations;
 use vcb_core::Frame;
 
@@ -75,6 +78,59 @@ fn a_hidden_window_takes_in_the_full_render_and_asks_for_the_screenshot() {
         app.shows_full_render(),
         "the screenshot waits for the full render"
     );
+    // Hand the uploaded textures to a pass, as a renderer would, before the context goes.
+    let mut output = ctx.run_ui(RawInput::default(), |_| {});
+    output.textures_delta.clear();
+}
+
+/// Runs logic passes, as a hidden window does, until `done` holds; fails with `what` after two minutes.
+fn until(ctx: &egui::Context, app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    let mut frame = eframe::Frame::_new_kittest();
+    let deadline = Instant::now() + Duration::from_mins(2);
+    while !done(app) {
+        assert!(Instant::now() < deadline, "timed out waiting until {what}");
+        let _ = ctx.run_logic(&RawInput::default(), |ctx| app.logic(ctx, &mut frame));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_chosen_video_frame_still_decoding_is_not_its_full_render() {
+    let Some(clip) = common::clip() else { return };
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = App::with_setup(
+        &cc,
+        Setup {
+            path: Some(clip.to_path_buf()),
+            camera_dir: root().join("cameras"),
+            presets_dir: root().join("presets"),
+            screenshot: None,
+        },
+    );
+    until(
+        &ctx,
+        &mut app,
+        "frame 0's full render",
+        App::shows_full_render,
+    );
+    assert_eq!(app.frame_index(), Some(0));
+
+    // Only frame 0 is decoded when the clip opens; the last frame waits for the decoder.
+    app.command(&ctx, Command::Frame(19));
+    assert_eq!(app.frame_index(), Some(19));
+    assert_eq!(app.awaiting(), Some("the video frame to be decoded"));
+    assert!(
+        !app.shows_full_render(),
+        "frame 0's render on screen is not frame 19's full render"
+    );
+    until(
+        &ctx,
+        &mut app,
+        "frame 19's full render",
+        App::shows_full_render,
+    );
+    assert_eq!(app.awaiting(), None);
     // Hand the uploaded textures to a pass, as a renderer would, before the context goes.
     let mut output = ctx.run_ui(RawInput::default(), |_| {});
     output.textures_delta.clear();
