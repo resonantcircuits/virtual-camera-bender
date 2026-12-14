@@ -31,7 +31,7 @@ whatever the bends did to the raw data), never from a lookup table or palette.
 ```
 
 `vcb_core` holds configuration, timing, the stages, the circuit solver, the image
-processor and the codec model; it takes a linear-light `Scene`, returns an 8-bit sRGB
+processor, the codec model and the roller of random presets (section 10); it takes a linear-light `Scene`, returns an 8-bit sRGB
 `Frame`, and emits only `tracing` events. `vcb_io` owns every file and process: JPEG
 and PNG with EXIF orientation, raw frames piped through `ffmpeg`. `vcb_cli` loads
 camera and preset files, builds a `Simulator` and connects readers to writers. Both
@@ -940,7 +940,7 @@ Tests of the public API live in `crates/*/tests/`, one file per area (`math`, `n
 `simulator`, `interactive`, `servo`, `optics`, `power`, `capture`, `memory`,
 `milestone3_plumbing`, `sensor_bend`, `reset`, `stage19_plumbing`, `serial`, `leak`,
 `huffman`, `jpeg_buffer`, `jpeg_path`, `jpeg_quality`, `cfa_phase`, `lens`, `defects`,
-`stage22_plumbing`, `golden`, `io`, `video`, `cli`, and the app's
+`stage22_plumbing`, `random`, `golden`, `io`, `video`, `cli`, and the app's
 panels, render worker, video, export and viewport); the `test-util` feature exposes internal state to them. They assert physical
 properties and invariants, never restated constants: a 1 kHz square injection crosses
 zero twice per cycle, equal drivers meet at half rail, the divider skips pixel-rate
@@ -1186,3 +1186,105 @@ that starts each frame empty, a blocked register's cells beyond the defect carry
 dark charge or smear of their own, and the processor has no defect map to conceal any
 of them. The hot photosites are still hashed per virtual photosite, so they thin out
 on a small sensor where the defects keep their count.
+
+## 10. The roller
+
+`vcb_core::random` rolls random presets: a bender's session, a coherent set of
+circuits patched into the camera with physical values drawn from their knobs' ranges,
+as an ordinary `Preset` that serialises, reloads, validates and resolves like a
+hand-written one. It reads no file and draws no entropy: a roll seed feeds PCG streams
+(`noise::Pcg32`, one per section, seeded with `stage_seed` and the section's salt),
+curves are computed through `vcb_core::math`, and values are rounded to two or three
+significant digits through Rust's exactly rounded formatting, so the same seed, scope
+and band give the same file on every platform. A test pins the bytes of a few rolls.
+
+**Ranges.** `Ranges::new(camera)` builds one `Range` for every field the roller and the
+panels reach, keyed by its path in the preset file (`bend.rail.load_ma`,
+`bend.afe.inject.freq_hz`, `bend.memory.faults.pin`, `bend.optics.decentre_frac[1]`):
+every field of every bend section, the `[sensor]` exposure, the processor's `[isp]`
+overrides but its colour matrix, and `[readout] jpeg`. A numeric range holds the knob's
+bounds and scale (linear, logarithmic down to a smallest step, or logarithmic in the
+loss `1 - value` for the transfer efficiency), its clean and destroyed ends and its
+default; a discrete one holds its settings with weights at either end and how many a
+roll picks (pins); a switch its chance at either end. The clean end is where a field's
+look starts to show on the sample, the destroyed end where it nearly buries the scene,
+read from the shipped presets and the tuning notes, not the knob's limits. A few ranges
+follow the camera: the substrate bias turns 4 V either way of its nominal bias, the
+bus pins are those its ADC has within the bend's banks, the SDRAM's pins those it has,
+and a field that replaces a camera value defaults to that value. Each section's ranges
+are built from a destructured value of its struct, every field named, so a new field
+fails to compile there until it has a range; a test compares the table's keys with
+the leaves of a preset that sets every field. The knob bounds are the app's as they
+stand, with two widened: the AFE oscillators reach 30 MHz (the knob stops at 1 MHz, but
+a carrier near half the pixel clock makes `a520-carrier-clash`), and the sensor's and
+the SDRAM's temperatures 150 °C (the knobs stop at 120 °C, where the grain first
+shows; 125 to 130 °C buries the scene).
+
+**Sections and families.** The roller works in twelve sections: the eleven bend
+sections, `Sensor` with the `[sensor]` exposure beside `[bend.sensor]` (a lowered
+substrate bias blooms only under an exposure some three stops long, and the app's
+sensor panel shows both), and `Processor`, `[isp]` with `[readout] jpeg`. Nine
+families group them by the camera's stages: optics (`optics`, `leak`), sensor, readout
+(`clocks`), AFE (`afe`, `reset`, `serial`), bus, clock, power (`rail`), memory and
+processor. A section takes parts, the aspects of its bend a bender works on (the
+rail's sag, ripple and spikes; the SDRAM's address pins, data pins, heat and
+compressed buffer); a roll takes more as the severity grows. Two rules keep a roll
+from doing nothing or everything: the rail always takes its ripple, which carries its
+look (a steady sag shows only through the third of a stop the AFE's lockout allows),
+and a contact under the compressed buffer takes the memory section alone, since a
+solid pin or a hot chip beside it breaks the scan from its first bytes and the frame
+develops grey. An optics roll that wants only the lens sets `ir_cut_pulled_frac = 0`,
+since the section's default pulls the filter.
+
+**Severity.** A roll draws one latent severity in its band (gentle 0.06 to 0.22, broken
+0.38 to 0.66, wrecked 0.78 to 1, explore 0 to 1) from a stream of its own, so a section
+re-rolled with a camera's seed and band takes the camera's severity. Every numeric
+value takes its range's value at the severity jittered by 0.1 and kept within the
+band's reach (a little wider than the band), interpolated in the knob's scale; values
+that set a look's kind rather than its strength (an oscillator's frequency, a
+capacitor, a glow's spread) are drawn anywhere between the ends. Counts (pins, faults,
+parts, sections) follow the legacy's rule: the exact count at the jittered severity,
+its fraction rounded up with its own probability. Draws are fresh, so rolls wander
+instead of ratcheting. Gentle, broken and wrecked rolls of the same seed keep their
+archetype, their camera's name and its number, and differ in how badly they bend.
+
+**Composition.** A whole-camera roll aims for one to four sections, growing with the
+severity, and picks an archetype, a story of what the bender did: the solder bridge
+(the bus), the dying battery (the rail's sag, ripple and spikes with the frame buffer
+in play, which a brownout shows), the heat gun (the sensor's and the SDRAM's heat),
+ribbon damage (the transfer clocks, the reset gate, the serial link, shuffled),
+the reclock (the oscillator with the rail's ripple, which the oscillator follows), the
+open body (the leak, the IR-cut filter and the processor's white balance), the card rot
+(a contact under the compressed buffer with the JPEG quality), interference (the AFE),
+the knock (a decentred lens with a damaged CCD) and the firmware (the processor's
+mosaic phase and JPEG quality). From the middle of the scale a second story may mix
+in, then guest sections fill the roll, the story's first. The transfer clocks, the
+AFE with its reset gate and serial link, the bus, the reclock, the rail and the frame
+buffer compound in the raw domain, so a roll patches in at most one of them when
+gentle, two when broken and three in the worse part of the wrecked band. A family roll
+of an existing preset rebuilds the family's sections, one or two of them, and leaves
+every other section, the seed and the description byte for byte; it takes at least one
+section, so it can pass the cap only when the rest of the preset already holds it. A
+section roll rebuilds one section whatever the cap, and `random::clear` resets one.
+
+**Names.** A preset has no name field and its file's name is its stem, so a rolled
+preset's name leads its description: two words from seeded lists (an adjective from
+the band's list and what the camera is) and a number, then a line composed from the
+sections the preset holds, in signal order, as many as fit the description's 200
+characters (`"Dusty Box-41: a 118 °C sensor, a sagging rail with 12 Hz ripple."`).
+`random::name` reads the name back, `random::file_stem` makes `a520-dusty-box-41` of
+it, and `random::describe` writes a description of any preset, so a family or section
+roll, which leaves the description alone, can be described anew.
+
+**Feel.** The ranges' ends live in `random/table.rs` and every other curve and weight
+of a roll (bands, jitter, caps, parts and their weights, archetypes, registers of
+oscillator frequencies, tints of a leak) in `random/tuning.rs`, for stage 23f to tune
+by eye. On the sample at 300 pixels the first values give gentle rolls that read as a
+photograph with one thing wrong, broken rolls with strong damage over a scene that
+reads, and wrecked rolls that keep the scene in about half the frames: stacked
+compounding circuits, the rail's brownout (the frame black from the trough on) and the
+reclock bury it in the rest. Two bends step rather than grade: the reclock holds until
+the drift's slip outruns the line-start window and then shears, and the rail shows
+soft bands until a trough crosses the AFE's lockout. A contact under the compressed
+buffer seldom hits a thumbnail's short scan, so card-rot rolls look clean in the
+gallery more often than at native size.

@@ -55,6 +55,59 @@ The models of stage 22b get their controls, three presets and the guide.
 - `README.md`, `docs/USER-GUIDE.md` (the new controls, `--jpeg`, three walkthroughs)
   and `docs/research/legacy-presets-audit.md` (section 3, items 2 to 5 built).
 - No golden changes but the three new ones.
+### Stage 23a
+
+The roller: a range for every bend field, and seeded, coherent random presets under
+one latent severity (`vcb_core::random`).
+
+#### Added
+
+- `random::Ranges`, the range table for a camera: one `Range` for every field of every
+  bend section, the `[sensor]` exposure, the `[isp]` overrides but the colour matrix,
+  and `[readout] jpeg`, keyed by the field's path in the preset file
+  (`bend.rail.load_ma`, `bend.memory.faults.pin`, `bend.optics.decentre_frac[1]`). A
+  numeric range holds the knob's bounds and scale (linear, logarithmic, or logarithmic
+  in the transfer efficiency's loss), a clean end where the look starts, a destroyed
+  end where it nearly buries the scene, the default and the unit; a discrete one its
+  settings with weights at either end and how many a roll picks; a switch its chance.
+  The bounds are the app's knobs, the ends come from the shipped presets and the
+  tuning notes; two ranges reach past their knobs, the AFE oscillators to 30 MHz (a
+  carrier near half the pixel clock) and the sensor's and the SDRAM's temperatures to
+  150 °C. A field added to a section fails to compile until it has a range.
+- `random::roll(camera, seed, scope, band)`: a new camera, the whole of it from an
+  archetype (the solder bridge, the dying battery, the heat gun, ribbon damage, the
+  reclock, the open body, the card rot, interference, the knock, the firmware, and
+  mixtures at higher severity) or one family's sections. One latent severity in the
+  band (gentle 0.06 to 0.22, broken 0.38 to 0.66, wrecked 0.78 to 1, explore 0 to 1)
+  sets every value along its range's curve with jitter, the weights of every
+  discrete choice and the count of pins, faults, parts and sections. At most one, two
+  or three compounding raw-domain circuits by severity. The preset's description
+  starts with a two-word camera name, `"Dusty Box-41: a 118 °C sensor, a sagging rail
+  with 12 Hz ripple."`.
+- `random::roll_family` and `random::roll_section` rebuild one family's or one
+  section's settings and leave every other byte, the seed and description included;
+  `random::clear` resets a section. `Band`, `Family`, `Section` and `Scope` parse and
+  print their names for the command line; `random::story` names a roll's archetype,
+  `random::name`, `random::file_stem` and `random::describe` read, file and write the
+  names and descriptions.
+- Twelve sections: the eleven bend sections, `sensor` with the `[sensor]` exposure
+  (a lowered substrate bias blooms only under a long exposure), and `processor`,
+  `[isp]` with `[readout] jpeg`. Nine families: optics, sensor, readout, AFE, bus,
+  clock, power, memory, processor.
+- Every roll is deterministic across platforms: PCG streams from the roll seed, curves
+  through `vcb_core::math`, values rounded through exactly rounded formatting.
+- Tests (`tests/random.rs`): determinism and pinned bytes, a few hundred rolls across
+  scopes and bands that validate, round-trip through TOML and render, the table's keys
+  against every field of a full preset, every panel knob within its range, family and
+  section rolls that leave the rest byte for byte, the compounding cap, severity
+  growing from gentle to wrecked (mean distance from the clean render 22, 61 and 100
+  levels on the tests' scene, sections 1.8, 2.8 and 3.8), values following their
+  curves, names and descriptions. A bench, `cargo bench -p vcb_core --bench random`:
+  a roll takes 5 to 10 µs.
+
+#### Changed
+
+- Nothing renders differently: no golden moves.
 
 ### Stage 22c
 

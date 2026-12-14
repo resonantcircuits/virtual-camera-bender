@@ -43,5 +43,11 @@ name = "huffman"
 harness = false
 required-features = ["serde"]
 
+# The roller's range table and rolls: `cargo bench -p vcb_core --bench random`.
+[[bench]]
+name = "random"
+harness = false
+required-features = ["serde"]
+
 [lints]
 workspace = true
