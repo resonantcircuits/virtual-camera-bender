@@ -11,8 +11,12 @@
 # the Bayer row phase for the rest of the frame. Under this much transfer loss the flip hardly
 # shows, the rows' colours being mixed already; with cte 0.9998 the frame keeps its colours and
 # turns magenta below the first odd stall. The legacy preset's anti-blooming failure is
-# a520-substrate's, and needs its overexposure. Previews and the gallery melt further: the trail
-# keeps its length in lines, so on a smaller sensor it reaches further across the frame.
+# a520-substrate's, and needs its overexposure. The trail keeps its extent across the frame and
+# its share of the other mosaic row at every size, so previews and the gallery show the native
+# melt. In movie mode the readout sums the empty rows between its row pairs into the first row
+# of each pair, so the trail piles onto that row of the mosaic and the frame turns orange; the
+# app's smaller movie previews, whose row pairs stand for many native ones, are pinker, most near
+# the register.
 # Tuned by eye on samples/sample-01.jpg and the pan clip: docs/research/milestone5-tuning-notes.md.
 camera = "a520"
 description = "Starved vertical clocks: the picture melts in magenta drips and stalls in stretched bands."

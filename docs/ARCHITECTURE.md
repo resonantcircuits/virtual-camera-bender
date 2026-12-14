@@ -166,13 +166,43 @@ leak in the image. The leak keeps no state and draws no randomness.
 
 Each line carries `ob_cols` optical-black samples, then the active ones; blanking is
 not stored, its length rides in the `Layout`. Movie mode reads one row pair in every
-`line_skip` pairs. Transfer inefficiency uses one reservoir per column:
+`line_skip` pairs. Transfer inefficiency defers charge into the rows behind a packet:
 
-> a packet that crosses `N` native transfers keeps `cte^N` and deposits the rest into
-> its column's reservoir, which releases `r = 1 / (1 + N (1 - cte) / cte)` of its
-> content into every later line.
+> a packet that crosses `N` native transfers keeps `cte^N`; the rest trails over the
+> register rows behind it, each row taking `q = 1 / (1 + N (1 - cte) / cte)` of what is
+> still deferred and passing `p = 1 - q` on.
 
-The geometric tail matches the binomial trail to first order in `N (1 - cte)`.
+The geometric tail matches the binomial trail to first order in `N (1 - cte)`. The trail
+counts native rows, so its extent as a fraction of the frame is the same on every
+virtual sensor: a virtual row stands for `native_height / sensor_height` native rows,
+keeps the share of the deferred charge that stays within them in its own line, and
+passes the rest on at the native pace. The rows alternate between the mosaic's two
+rows, so the charge deferred by an odd number of rows, `1 / (1 + p)` of it, lands on
+the other colour's sites and the rest on its own, at every size; each column keeps a
+reservoir for each colour's rows. In movie mode only the kept rows' photodiodes are
+transferred and the rows between the pairs travel as empty packets, which the
+horizontal register sums into the next read line, as Sony's line-decimated readouts do
+(their smear grows by the number of packets summed per output line). The trail
+therefore keeps the still's extent in register rows and none of it is dumped; the
+first row of each pair collects seven register rows' worth of it and the second one.
+On a small movie sensor, whose row pairs each stand for many native pairs, a trail
+shorter than a pair splits between the two rows otherwise than natively, its extent
+still right within a line.
+
+A trail tints as it smears. Charge moved from one mosaic row into the other is read
+at the other colour's sites and developed with that colour's white-balance gain; the
+daylight balance amplifies red by 2 and blue by 1.5 against green, and a neutral
+scene gives the green sites the most charge, so the green charge carried into the red
+and blue sites lifts them more than their charge carried into the green sites lowers
+green. The clean camera, whose `cte` of 0.99999 is the interline datasheets' bound,
+loses about 1.7 % of a packet over the 1704 transfers of its last rows; a flat bright
+field then develops about 2 % red and 1 % blue excess and a slightly brighter
+luminance in the rows far from the register (the bottom of a landscape still, the
+right of the upright portrait sample), and any bright area far from the register, a
+leak's glow included, carries the same tint. This is the transfer loss, not a defect:
+with lossless transfer the frame is neutral to its edges at every size, still and
+movie, and a `cte` of 0.999999 would show a tenth of the tint.
+
 `[bend.clocks]` adds vertical stalls, double pulses and horizontal glitch bands at rates
 per second; an odd slip swaps the Bayer phase, which develops as a colour swap.
 
@@ -206,9 +236,15 @@ out for the rest of the frame (ISP). A reclocked oscillator follows the rail thr
 
 An AD9949-class front end, run in `f64` at `oversample` sub-steps per pixel period.
 Correlated double sampling gives `conv_gain_uv_per_e`; a late reset sample (`cds_lag_px`,
-`cds_mix`) echoes edges. Read noise is white plus 1/f. An injected oscillator
+`cds_mix`) echoes edges, `cds_lag_px` counting periods of the camera's own clock. On a
+virtual sensor the late sample reads the colour of the mosaic the native lag reaches,
+the same for an even lag and the other for an odd one, at the scaled distance along
+the line, interpolated between that colour's samples, so a preview shows the native
+echo downscaled. Read noise is white plus 1/f. An injected oscillator
 (`[bend.afe] inject`: sine, square, saw, sample-and-hold) adds at the input, the PGA
-applies `pga_gain_db`, optionally modulated by `gain_mod`, and one pole of
+applies `pga_gain_db`, optionally modulated by `gain_mod`; each oscillator has its own
+`phase_skew` per line, so one carrier on both paths, at one frequency and skew, tilts
+the input's and the gain's bands together. One pole of
 `bandwidth_hz` with a slew limit drives the ADC. Blanking advances in closed form, so
 oscillators roll on across lines and frames. The supply is the rail of the power
 stage, read per sample; a line at the nominal rail takes the ideal path, which gives
@@ -561,8 +597,9 @@ more per pixel; so is the bus line capacitance, which keeps the lines' time cons
 pixels; the latch phase is a fraction of the pixel period. Oscillators, the flicker
 corner and fault rates are used as given, since line time and frame period are native;
 from frame to frame they advance over the processor's frame period, VD to VD. Fault
-durations are native lines scaled to the virtual rows, CTE counts native transfers, and
-ISP radii are fractions of the width.
+durations are native lines scaled to the virtual rows, CTE counts native transfers and
+its trail native rows, keeping its extent and its split between the mosaic's rows
+(see Readout), and ISP radii are fractions of the width.
 
 The milestone 3 bends follow the same rule. The rail's source impedance, decoupling,
 spikes and ripple, the oscillator's detune, drift and supply sensitivity, and the
@@ -576,7 +613,9 @@ round to powers of two, so a fold keeps its fraction of the frame, exactly where
 size ratios are powers of two. Of the milestone 4 bends, the reset gate's `drop_hz` is
 a rate in camera time and its `hold_px` counts periods of the camera's own pixel clock
 at every resolution, so a missed run covers the same share of a line in a match-input
-preview as at native; the amplifier glow's radius is a fraction of the width.
+preview as at native; the AFE's `cds_lag_px` counts the same periods, and its echo
+keeps the mosaic colour of the native lag (see AFE); the amplifier glow's radius is a
+fraction of the width.
 
 The stage 19 bends carry no sub-line constants. The data faults act on the bits of
 a sample and the cells on the bits of a word, so a frame at any size takes the same

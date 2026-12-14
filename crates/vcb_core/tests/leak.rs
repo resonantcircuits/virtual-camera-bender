@@ -319,10 +319,11 @@ fn a_leak_without_light_renders_the_camera_s_bytes() {
 #[test]
 fn a_white_leak_develops_neutral_and_its_near_infrared_pink() {
     let black = Scene::new(WIDTH, HEIGHT);
-    // The rows nearest the opening, bright but below the clip. From the top, where the
-    // camera develops a scene's white light as neutral; it leaves a few per cent of red
-    // and blue in the bright last rows and first columns of a frame, from a scene as
-    // from a leak.
+    // The rows nearest the opening, bright but below the clip. From the top, beside the
+    // register, where the transfer loss is least: far from it the camera's trail
+    // carries a per cent or two of each packet into the other row of the mosaic, which
+    // the daylight balance develops as a red and blue excess, from a scene as from a
+    // leak (`docs/ARCHITECTURE.md`, "Readout").
     let near = 0..HEIGHT / 8;
     let colour = |nir: f64| {
         let leak = LeakBend {

@@ -12,10 +12,12 @@
 //!    held for the pixel period: the level the packet adds to the CCD's floating
 //!    diffusion, which the reset gate empties before every packet (see "Reset gate"
 //!    for missed and weak pulses). With a clamp-timing skew (`[bend.afe] cds_lag_px`,
-//!    `cds_mix`) the reset sample is taken `cds_lag_px` pixel periods late, so the
-//!    fraction `cds_mix` of the level that many periods earlier is subtracted: every
-//!    edge gets a negative echo further along the line. Before the line's first
-//!    sample lies blanking, which contributes no signal.
+//!    `cds_mix`) the reset sample is taken `cds_lag_px` pixel periods of the camera's
+//!    own clock late, so the fraction `cds_mix` of the level that long before is
+//!    subtracted: every edge gets a negative echo further along the line, from the
+//!    same colour of the mosaic after an even lag and from the other after an odd one
+//!    (see "Time scaling"). Before the line's first sample lies blanking, which
+//!    contributes no signal.
 //! 2. **Read noise**, added at the input. A white Gaussian part of `read_noise_e`
 //!    electrons rms per sample, and a flicker part: a first-order low-pass Gaussian
 //!    process with corner `noise_1f_corner_hz` whose spectral density at the corner
@@ -27,7 +29,8 @@
 //! 4. **Programmable gain** of `pga_gain_db`, the VGA register's setting, times the
 //!    pixel gain of the sample's mosaic phase (the `PxGA` registers, 0 dB on the A520),
 //!    optionally modulated multiplicatively by a second oscillator ([`GainMod`]) with
-//!    its own phase. See "Serial interface".
+//!    its own phase and its own `phase_skew`; at the injection's frequency and skew it
+//!    runs in step with it, one oscillator driving both. See "Serial interface".
 //! 5. **Bandwidth and slew.** The amplified sum drives a first-order low-pass of cutoff
 //!    `bandwidth_hz` whose output moves at most `slew_v_per_us`. Each sub-step holds
 //!    its input constant, so the exponential response is exact within it; the slew
@@ -247,6 +250,20 @@
 //! downscaled, and a run spans `hold_px * cols / native_width` pixels (at least one
 //! period). This is the choice the readout makes for its vertical faults, whose
 //! durations are native lines scaled to the virtual rows.
+//!
+//! The CDS lag is a delay in time too, `cds_lag_px` periods of the camera's own clock
+//! (a capacitor on the clamp's timing line), so a preview shows the echo the native
+//! still shows, downscaled. Each sub-step of a pixel period looks back to the sample
+//! the camera's own clock would have read: `j` whole periods back, `j` the delay less
+//! the sub-step's offset into the period, rounded up, with a reclocked timing
+//! generator counting `clock_ratio` periods per camera period. On the virtual sensor
+//! that sample lies `j / resolution_scale` pixels back and has the colour the mosaic
+//! gives it at the native lag: the same as the current sample's for an even `j`, the
+//! other for an odd one. The late reset sample reads the level of that colour there,
+//! linearly between the two nearest samples of that colour along the line (the
+//! colour's samples lie two pixels apart; past the line's last sample, the nearest
+//! one before it). At native resolution `j` lands on a sample of that colour and the
+//! level is that sample's.
 
 use std::f64::consts::TAU;
 use std::fmt::{self, Debug, Formatter};
@@ -375,6 +392,9 @@ pub struct GainMod {
     pub freq_hz: f64,
     /// Relative gain swing; the gain moves within `1 ± depth` times its setting.
     pub depth: f64,
+    /// Extra phase step per line in cycles, which tilts the bands, as on [`Inject`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub phase_skew: f64,
 }
 
 /// The reset gate's missed and weak pulses, resolved from the preset's `[bend.reset]`.
@@ -719,10 +739,19 @@ pub struct Params {
     pub uvlo_v: f64,
     /// Time constant of the black clamp re-establishing the pedestal after a lockout, in seconds.
     pub restart_s: f64,
-    /// Delay of the CDS reset sample in pixel periods.
+    /// Delay of the CDS reset sample in pixel periods of the camera's own clock.
+    ///
+    /// A delay in time, `cds_lag_px * native_pixel_period_s`, at every resolution and
+    /// under a reclocked timing generator; see the [module documentation](self), "Time
+    /// scaling".
     pub cds_lag_px: f64,
     /// Fraction of the delayed level that the late reset sample subtracts.
     pub cds_mix: f64,
+    /// Frequency of the sensor-side clock over the camera's nominal pixel clock.
+    ///
+    /// [`Timing::clock_ratio`]: 1 without `[bend.clock]`. A delay in the camera's own
+    /// periods spans `clock_ratio` times as many periods of the timing generator.
+    pub clock_ratio: f64,
     /// Swing of the CCD's output stage in volts.
     ///
     /// Charge on the floating diffusion beyond `fd_swing_v / conv_gain` no longer moves
@@ -795,6 +824,7 @@ impl Params {
             restart_s: f64::from(camera.power.afe_restart_lines) * native_line_s,
             cds_lag_px: bend.cds_lag_px,
             cds_mix: bend.cds_mix,
+            clock_ratio: timing.clock_ratio,
             fd_swing_v: afe.fd_swing_v,
             reset,
             serial,
@@ -1207,15 +1237,6 @@ impl Diffusion {
     }
 }
 
-/// The diffusion of the line replayed behind the CDS, for its late reset sample.
-struct Echo {
-    diffusion: Diffusion,
-    /// The next sample of the line to replay.
-    next: usize,
-    /// What the CDS read of the last replayed sample, in electrons.
-    read_e: f64,
-}
-
 /// The chip's supply: the rail's ratio to nominal, the lockout and the clamp's restart.
 struct Power {
     /// The camera's nominal rail in volts.
@@ -1327,8 +1348,8 @@ struct Front<'a> {
     slew_v_per_s: f64,
     /// Largest node step per sub-step in volts.
     sub_slew_v: f64,
-    /// CDS reset-sample delay in sub-steps.
-    lag_sub: f64,
+    /// Where the late reset sample looks back to, for each sub-step of a pixel period.
+    lags: Box<[Lag]>,
     /// Injected oscillator, its amplitude and its phase at the frame start.
     inject: Option<(Osc, f64, Phase)>,
     /// Gain-modulating oscillator, its depth and its phase at the frame start.
@@ -1341,8 +1362,42 @@ struct Front<'a> {
     node_v: f64,
     /// The floating diffusion, while `[bend.reset]` breaks its reset pulses.
     diffusion: Option<Diffusion>,
-    /// The diffusion replayed for the late reset sample of the current line.
-    echo: Option<Echo>,
+    /// What the CDS read of each sample of the current line, in electrons, replayed
+    /// for the late reset sample while `[bend.reset]` breaks the pulses; else empty.
+    echo_e: Vec<f64>,
+}
+
+/// Where the late reset sample of one sub-step looks back to, in samples of the line.
+///
+/// The level is `(1 - far) * level[sample - near] + far * level[sample - near - 2]`:
+/// two samples of one colour of the mosaic. See the [module documentation](self),
+/// "Time scaling".
+#[derive(Debug, Clone, Copy)]
+struct Lag {
+    /// The nearer sample back, of the colour the camera's own lag reaches; -1 is the next sample.
+    near: isize,
+    /// Weight of the sample two further back.
+    far: f64,
+}
+
+impl Lag {
+    /// The look-back of sub-step `sub` of `oversample` for a delay of `lag` sensor periods.
+    ///
+    /// `lag` counts the periods at native resolution; `scale` is the
+    /// [`resolution_scale`](Params::resolution_scale), native periods per sample.
+    fn new(lag: f64, sub: u32, oversample: u32, scale: f64) -> Self {
+        // The sample the native clock reads, whole periods before this sub-step.
+        let back = (lag - (f64::from(sub) + 0.5) / f64::from(oversample))
+            .ceil()
+            .max(0.0);
+        let parity = back.rem_euclid(2.0);
+        let distance = back / scale;
+        let near = parity + 2.0 * ((distance - parity) / 2.0).floor();
+        Self {
+            near: near as isize,
+            far: (distance - near) / 2.0,
+        }
+    }
 }
 
 impl<'a> Front<'a> {
@@ -1378,7 +1433,7 @@ impl<'a> Front<'a> {
             let osc = Osc {
                 wave: gain_mod.wave,
                 freq_hz: gain_mod.freq_hz,
-                skew: 0.0,
+                skew: gain_mod.phase_skew,
                 salt: GAIN_SALT,
                 seed: params.seed,
             };
@@ -1397,7 +1452,12 @@ impl<'a> Front<'a> {
             decay: (decay, math::powf(decay, f64::from(oversample))),
             slew_v_per_s,
             sub_slew_v: slew_v_per_s * sub_s,
-            lag_sub: params.cds_lag_px * f64::from(oversample),
+            lags: (0..oversample)
+                .map(|sub| {
+                    let lag = params.cds_lag_px * params.clock_ratio;
+                    Lag::new(lag, sub, oversample, scale)
+                })
+                .collect(),
             inject,
             gain_mod,
             line_px: f64::from(layout.line_len() + layout.hblank_px()),
@@ -1408,7 +1468,7 @@ impl<'a> Front<'a> {
                 .reset
                 .as_ref()
                 .map(|gate| Diffusion::new(params, gate, state, pixel_s, index)),
-            echo: None,
+            echo_e: Vec::new(),
         }
     }
 
@@ -1433,24 +1493,26 @@ impl<'a> Front<'a> {
 
     /// Returns the CCD level the late reset sample sees at sub-step `sub` of `sample`, in volts.
     ///
-    /// With `[bend.reset]` the level is what the CDS read of the earlier sample, which
+    /// With `[bend.reset]` the level is what the CDS read of the earlier samples, which
     /// the line's replayed diffusion gives.
-    fn lagged(&mut self, electrons: &[f32], sample: usize, sub: u32) -> f64 {
-        let oversample = f64::from(self.oversample);
-        let at = (sample as f64 * oversample + f64::from(sub) + 0.5 - self.lag_sub) / oversample;
-        if at < 0.0 {
-            return 0.0;
-        }
-        let at = at as usize;
-        let read_e = match self.echo.as_mut() {
-            Some(echo) => {
-                while echo.next <= at {
-                    echo.read_e = echo.diffusion.read(f64::from(electrons[echo.next]));
-                    echo.next += 1;
-                }
-                echo.read_e
+    fn lagged(&self, electrons: &[f32], sample: usize, sub: u32) -> f64 {
+        let lag = self.lags[sub as usize];
+        // The sample `back` before this one; blanking lies before the line's first
+        // sample and carries no signal.
+        let level_e = |back: isize| -> f64 {
+            match sample.checked_add_signed(-back) {
+                Some(at) if self.echo_e.is_empty() => f64::from(electrons[at]),
+                Some(at) => self.echo_e[at],
+                None => 0.0,
             }
-            None => f64::from(electrons[at]),
+        };
+        let read_e = if sample.checked_add_signed(-lag.near) >= Some(electrons.len()) {
+            // Past the line's last sample: the colour's nearest sample before it.
+            level_e(lag.near + 2)
+        } else if lag.far > 0.0 {
+            (1.0 - lag.far) * level_e(lag.near) + lag.far * level_e(lag.near + 2)
+        } else {
+            level_e(lag.near)
         };
         read_e * self.volts_per_e
     }
@@ -1484,15 +1546,15 @@ impl<'a> Front<'a> {
         let cds_mix = self.params.cds_mix;
         let plain = inject.is_none() && gain_mod.is_none() && cds_mix <= 0.0;
         // The late reset sample replays the line's diffusion from where it starts.
-        self.echo = self
-            .diffusion
-            .as_ref()
-            .filter(|_| cds_mix > 0.0)
-            .map(|diffusion| Echo {
-                diffusion: diffusion.clone(),
-                next: 0,
-                read_e: 0.0,
-            });
+        self.echo_e.clear();
+        if let Some(diffusion) = self.diffusion.as_ref().filter(|_| cds_mix > 0.0) {
+            let mut replay = diffusion.clone();
+            self.echo_e.extend(
+                electrons
+                    .iter()
+                    .map(|&packet| replay.read(f64::from(packet))),
+            );
+        }
         // On a steady rail the pedestal and the reference factor hold for the line.
         let steady = self.power.steady(supply);
         let (pedestal_v, reference) =

@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
+use eframe::egui::{self, RawInput, Shape};
 use vcb_app::panels::afe::{self, AfePanel, ResetPanel, SerialPanel};
 use vcb_app::panels::clocks::{self, ClocksPanel};
 use vcb_app::panels::isp::{self, Field};
@@ -114,6 +115,7 @@ fn everything() -> (Preset, Panels) {
             wave: Wave::Noise,
             freq_hz: 25.0,
             depth: 0.3,
+            phase_skew: -0.0625,
         },
         cds_lag_px: 2.5,
         cds_mix: 0.4,
@@ -352,6 +354,64 @@ fn the_afe_parts_switch_on_and_off_on_their_own() {
         plain.bend(),
         "an AFE bend with only the CDS settings round-trips"
     );
+}
+
+/// The text the AFE panel paints, drawn once on a context without a renderer.
+fn afe_panel_text(panel: &mut AfePanel) -> Vec<String> {
+    fn collect(shape: &Shape, out: &mut Vec<String>) {
+        match shape {
+            Shape::Text(text) => out.push(text.galley.text().to_owned()),
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, out)),
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(RawInput::default(), |ui| {
+        panel.show(ui, None);
+    });
+    // No renderer takes the font atlas.
+    output.textures_delta.clear();
+    let mut text = Vec::new();
+    for clipped in &output.shapes {
+        collect(&clipped.shape, &mut text);
+    }
+    text
+}
+
+#[test]
+fn the_gain_modulation_has_its_own_phase_skew_beside_the_injection_s() {
+    let mut panel = AfePanel {
+        enabled: true,
+        gain_on: true,
+        ..AfePanel::default()
+    };
+    assert!(
+        panel.gain_mod.phase_skew.abs() < f64::EPSILON,
+        "a fresh gain modulation is level"
+    );
+    let skews = afe_panel_text(&mut panel)
+        .iter()
+        .filter(|text| text.as_str() == "Phase skew")
+        .count();
+    assert_eq!(skews, 2, "one phase skew knob for each oscillator");
+
+    // One carrier on both paths: the gain's skew survives TOML apart from the injection's.
+    panel.inject.phase_skew = 0.01;
+    panel.gain_mod.phase_skew = 0.01;
+    panel.gain_mod.freq_hz = panel.inject.freq_hz;
+    let mut preset = Preset::new("a520");
+    panel.apply(&mut preset);
+    let loaded = AfePanel::from_preset(&through_toml(&preset));
+    assert_eq!(loaded.bend(), panel.bend());
+    panel.gain_mod.phase_skew = -0.2;
+    panel.apply(&mut preset);
+    let gain_mod = through_toml(&preset).bend.afe.and_then(|afe| afe.gain_mod);
+    assert!(
+        gain_mod.is_some_and(|gain_mod| (gain_mod.phase_skew + 0.2).abs() < 1e-12),
+        "the gain's skew is written on its own"
+    );
+    let skew = &afe::SKEW;
+    assert!(skew.range.contains(&-0.2) && skew.range.contains(&0.01));
 }
 
 #[test]

@@ -149,6 +149,7 @@ impl Preset {
             if let Some(gain_mod) = &afe.gain_mod {
                 non_negative("bend.afe.gain_mod.freq_hz", gain_mod.freq_hz)?;
                 within("bend.afe.gain_mod.depth", gain_mod.depth, 0.0, 1.0)?;
+                finite("bend.afe.gain_mod.phase_skew", gain_mod.phase_skew)?;
             }
             non_negative("bend.afe.cds_lag_px", afe.cds_lag_px)?;
             within("bend.afe.cds_mix", afe.cds_mix, 0.0, 1.0)?;

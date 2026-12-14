@@ -129,7 +129,9 @@ output size, with the long edge that limits them, and the clocks.
 
 **Clocks** (bend). *Transfer loss* (ppm, 0.1 to 100 000): charge left behind per
 vertical transfer; the A520 loses 10, 1000 smears highlights downwards by a couple
-of lines, 10 000 and up melts them. *V pulse drops* (Hz, 0 to about 20): rate of
+of lines, 10 000 and up melts them. The trail counts the camera's own rows, so a
+preview shows the melt of the full render; the charge it carries into the other row
+of the mosaic tints it, magenta under the daylight balance. *V pulse drops* (Hz, 0 to about 20): rate of
 vertical clock faults, which repeat or skip rows. *Stall length* (lines, 1 to 50):
 how long such a fault lasts. *H glitches* (Hz, 0 to about 20): rate of horizontal
 register glitches, bands of lines shifted sideways. *Glitch shift* (% of line, 5 to
@@ -140,10 +142,14 @@ square, saw or sample-and-hold noise) before the gain. *Frequency* (Hz, 1 to
 1 000 000) sets band spacing; the panel shows the lines per cycle, so 1 kHz gives
 bands about 7.6 lines apart. *Amplitude* (V, 0.005 to 0.2) sets their strength.
 *Phase skew* (cycles per line, −0.5 to 0.5) tilts them. *Gain modulation* swings
-the amplifier's gain by *Depth* (%, 5 to 50) at its own *Frequency*. *CDS clamp
-timing*: *Reset lag* (px, 0 to 8) takes the reset sample late, and *Echo* (%, 0 to
-100) is how much of the earlier level it subtracts, leaving a dark echo after every
-edge.
+the amplifier's gain by *Depth* (%, 5 to 50) at its own *Frequency*, with its own
+*Phase skew*: give it the injected oscillator's frequency and skew and one carrier
+drives both, the gain's bands tilting with the input's. *CDS clamp timing*: *Reset
+lag* (px, 0 to 32) takes the reset sample late by that many pixel periods of the
+camera's own clock, so previews show the echo the full render shows; an even lag
+subtracts the same colour of the mosaic, an odd one the other and floods the frame
+green. *Echo* (%, 0 to 100) is how much of the earlier level it subtracts, leaving a
+dark echo after every edge.
 
 *Reset gate* (a block at the end of the panel with its own switch, apart from the
 AFE bend's; the reset pulses sound or faulted). The gate empties the CCD's floating

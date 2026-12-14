@@ -437,15 +437,7 @@ fn the_stage19_blocks_draw_and_every_new_control_is_reachable() {
                 "0.500 × white at the top edge, 1/e after 511 of the sensor's 1704 rows, 3.57 % at the bottom edge.",
             ],
         ),
-        (
-            "AFE",
-            &[
-                "Serial link",
-                "SDATA contact noisy",
-                "Bit error",
-                "224 bits a frame in 7 writes of 8 + 24; on average 0.221 writes corrupted a frame, at least one in 20.1 % of the frames.",
-            ],
-        ),
+        ("AFE", &["Serial link", "SDATA contact noisy", "Bit error"]),
         (
             "Memory",
             &[
@@ -471,6 +463,16 @@ fn the_stage19_blocks_draw_and_every_new_control_is_reachable() {
                 shows(&painted, text),
                 "a click on the lit {stage} stage shows \"{text}\": {:?}",
                 on_screen(&painted)
+            );
+        }
+        if stage == "AFE" {
+            // The serial link's readout sits at the foot of the panel: the wheel brings it up.
+            let scrolled = window.scroll(&painted, "Serial link", 200.0);
+            let readout = "224 bits a frame in 7 writes of 8 + 24; on average 0.221 writes corrupted a frame, at least one in 20.1 % of the frames.";
+            assert!(
+                shows(&scrolled, readout),
+                "the wheel scrolls the serial link's readout into view: {:?}",
+                on_screen(&scrolled)
             );
         }
     }

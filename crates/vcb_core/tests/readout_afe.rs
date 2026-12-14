@@ -8,7 +8,7 @@ use vcb_core::adc::{self, Codes};
 use vcb_core::afe::{self, Analog, GainMod, Inject, Wave};
 use vcb_core::math;
 use vcb_core::power::Rail;
-use vcb_core::preset::{AfeBend, ClockBend, Resolution};
+use vcb_core::preset::{AfeBend, ClockBend, Mode, Resolution};
 use vcb_core::readout::{self, Layout, Stream};
 use vcb_core::sensor::Charge;
 use vcb_core::{Camera, Preset, Timing};
@@ -338,9 +338,7 @@ fn slew_limit_turns_a_step_into_a_ramp() {
 #[test]
 fn late_reset_sample_echoes_edges() {
     let (edge, electrons) = (100, 5000.0);
-    let mut chain = Chain::new(&camera(), &match_input("a520"), 640, 480).quiet();
-    chain.afe.cds_lag_px = 3.0;
-    chain.afe.cds_mix = 0.5;
+    let mut chain = cds_chain(None, 3.0, 0.5);
     let analog = chain.analog(
         &mut afe::State::default(),
         &step_stream(&chain, edge, electrons),
@@ -354,6 +352,88 @@ fn late_reset_sample_echoes_edges() {
             "sample {offset} after the edge is {r}, expected {expected}"
         );
     }
+    // A reclocked timing generator at half the camera's clock reads the same delay,
+    // three of the camera's periods, one and a half of its own later.
+    chain.afe.clock_ratio = 0.5;
+    let analog = chain.analog(
+        &mut afe::State::default(),
+        &step_stream(&chain, edge, electrons),
+        0,
+    );
+    let response = step_response(&chain, &analog, edge, electrons);
+    assert!(
+        response[0] > 0.999 && (response[2] - 0.5).abs() < 1e-3,
+        "at half the clock the echo arrives after {:?}",
+        &response[..4]
+    );
+}
+
+/// A quiet chain with the CDS skewed by `lag` camera periods and `mix`.
+///
+/// `size` is a match-input sensor's, `None` the native one.
+fn cds_chain(size: Option<(u32, u32)>, lag: f64, mix: f64) -> Chain {
+    let camera = camera();
+    let mut preset = match_input("a520");
+    let (width, height) = size.unwrap_or_else(|| {
+        preset.readout.resolution = Resolution::Native;
+        (camera.sensor.native_width, camera.sensor.native_height)
+    });
+    let mut chain = Chain::new(&camera, &preset, width, height).quiet();
+    chain.afe.cds_lag_px = lag;
+    chain.afe.cds_mix = mix;
+    chain
+}
+
+#[test]
+fn the_cds_echo_keeps_its_share_of_the_line_and_its_colour_at_every_size() {
+    // Dark up to the edge, then two colours of the mosaic at different levels.
+    let (edge, levels, mix): (usize, [f32; 2], f64) = (40, [8000.0, 2000.0], 0.5);
+    for lag in [16.0, 15.0] {
+        let colour = (lag as usize) & 1;
+        for size in [None, Some((568, 426)), Some((300, 200)), Some((160, 120))] {
+            let chain = cds_chain(size, lag, mix);
+            let layout = chain.layout().clone();
+            let (ob, line_len) = (layout.ob_cols() as usize, layout.line_len() as usize);
+            let mut stream = Stream::new(layout);
+            for line in stream.samples_mut().chunks_exact_mut(line_len) {
+                for (x, sample) in line[ob..].iter_mut().enumerate().skip(edge) {
+                    *sample = levels[x & 1];
+                }
+            }
+            let analog = chain.analog(&mut afe::State::default(), &stream, 0);
+            let line = active_lines(analog.volts(), chain.layout())
+                .nth(10)
+                .unwrap();
+            let electrons: Vec<f64> = line
+                .iter()
+                .map(|&v| (f64::from(v) - chain.afe.pedestal_v) / chain.gain())
+                .collect();
+            // Once the echo has arrived each sample loses `mix` of the level the late
+            // sample reads: its own colour's after an even lag, the other's after an odd.
+            let level = |x: usize| f64::from(levels[x & 1]);
+            let settled = |x: usize| level(x) - mix * level(x ^ colour);
+            let samples =
+                f64::from(chain.timing.cols) * lag / f64::from(camera().sensor.native_width);
+            let after = edge + samples.ceil() as usize + 4;
+            for x in [after, after + 1] {
+                assert!(
+                    (electrons[x] / settled(x) - 1.0).abs() < 1e-3,
+                    "lag {lag}, {size:?}: sample {x} settles at {:.1} e, expected {:.1} e",
+                    electrons[x],
+                    settled(x)
+                );
+            }
+            // The share of the echo not yet arrived, summed over the samples after the
+            // edge: the echo's lead in samples.
+            let lead: f64 = (edge..after)
+                .map(|x| (electrons[x] - settled(x)) / (level(x) - settled(x)))
+                .sum();
+            assert!(
+                (lead - samples).abs() < 0.25,
+                "lag {lag}, {size:?}: the echo arrives {lead:.2} samples after the edge, {samples:.2} expected"
+            );
+        }
+    }
 }
 
 #[test]
@@ -364,6 +444,7 @@ fn gain_modulation_swings_the_signal_by_its_depth() {
             wave: Wave::Square,
             freq_hz: 1000.0,
             depth: 0.5,
+            phase_skew: 0.0,
         }),
         ..AfeBend::default()
     });
@@ -378,6 +459,60 @@ fn gain_modulation_swings_the_signal_by_its_depth() {
     let low = relative.iter().copied().fold(f64::MAX, f64::min);
     assert!((high - 1.5).abs() < 0.01, "highest line gain {high}");
     assert!((low - 0.5).abs() < 0.01, "lowest line gain {low}");
+}
+
+/// For every active sample, whether the AFE output lies above the frame's mean.
+fn sample_signs(analog: &Analog) -> Vec<bool> {
+    let volts: Vec<f64> = active_lines(analog.volts(), analog.layout())
+        .flatten()
+        .map(|&v| f64::from(v))
+        .collect();
+    let overall = mean(volts.iter().copied());
+    volts.iter().map(|&v| v > overall).collect()
+}
+
+#[test]
+fn a_skewed_gain_modulation_tilts_with_an_injection_of_the_same_skew() {
+    // A 50 kHz square, about four cycles across a line, stepped a quarter cycle a line.
+    let (freq_hz, skew) = (50_000.0, 0.25);
+    let injected = {
+        let mut preset = square(freq_hz, 0.05);
+        if let Some(inject) = preset.bend.afe.as_mut().and_then(|afe| afe.inject.as_mut()) {
+            inject.phase_skew = skew;
+        }
+        let chain = Chain::new(&camera(), &preset, 640, 480).quiet();
+        sample_signs(&chain.analog(&mut afe::State::default(), &chain.flat(0.0), 0))
+    };
+    let modulated = |phase_skew: f64| {
+        let mut preset = match_input("a520");
+        preset.bend.afe = Some(AfeBend {
+            gain_mod: Some(GainMod {
+                wave: Wave::Square,
+                freq_hz,
+                depth: 0.5,
+                phase_skew,
+            }),
+            ..AfeBend::default()
+        });
+        let chain = Chain::new(&camera(), &preset, 640, 480).quiet();
+        sample_signs(&chain.analog(&mut afe::State::default(), &chain.flat(4000.0), 0))
+    };
+    let agreement = |signs: &[bool]| {
+        let same = signs.iter().zip(&injected).filter(|(a, b)| a == b).count();
+        same as f64 / signs.len() as f64
+    };
+    let tilted = agreement(&modulated(skew));
+    let level = agreement(&modulated(0.0));
+    assert!(
+        tilted > 0.99,
+        "the skewed gain moves with the injection on only {:.1} % of the samples",
+        100.0 * tilted
+    );
+    assert!(
+        level < 0.75,
+        "a level gain moves with the tilted injection on {:.1} % of the samples",
+        100.0 * level
+    );
 }
 
 #[test]
@@ -470,6 +605,160 @@ fn lowered_cte_trails_grow_with_distance_from_the_register() {
         let lit = |line: usize, value: f32| (line == row as usize) == (value > 0.0);
         assert!(profile.iter().enumerate().all(|(line, &v)| lit(line, v)));
         assert!((read / total - 1.0).abs() < 1e-6 && left.abs() < 1e-6);
+    }
+}
+
+/// The transfer trail behind one lit row, as [`trail`] measures it.
+struct Trail {
+    /// Charge-weighted mean delay behind the row's own line, as a fraction of the lines read.
+    delay: f64,
+    /// Lines read per frame.
+    lines: u32,
+    /// Share of the row's charge read or left in the register.
+    kept: f64,
+    /// Share of the row's charge read on lines of the other row of the mosaic.
+    other: f64,
+}
+
+/// The transfer trail behind one lit row at `fraction` of the sensor's height.
+///
+/// `size` is a match-input sensor's, `None` the native one.
+fn trail(mode: Mode, size: Option<(u32, u32)>, cte: f64, fraction: f64) -> Trail {
+    let camera = camera();
+    let mut preset = Preset::new("a520");
+    preset.readout.mode = mode;
+    let (width, height) = match size {
+        Some(size) => {
+            preset.readout.resolution = Resolution::MatchInput;
+            size
+        }
+        None => (camera.sensor.native_width, camera.sensor.native_height),
+    };
+    let mut chain = Chain::new(&camera, &preset, width, height);
+    chain.readout.cte = cte;
+    let target = (fraction * f64::from(chain.timing.sensor_height)) as u32;
+    let rows = chain.layout().row_map().to_vec();
+    let line = rows
+        .iter()
+        .position(|&row| row >= target)
+        .expect("the row is read");
+    let mut charge = chain.charge();
+    charge.plane_mut().row_mut(rows[line]).fill(10_000.0);
+    let stream = chain.read(&mut readout::State::default(), &charge, 0);
+    let profile: Vec<f64> = active_lines(stream.samples(), chain.layout())
+        .map(|samples| mean(samples.iter().map(|&v| f64::from(v))))
+        .collect();
+    let read: f64 = profile.iter().sum();
+    let delay = profile
+        .iter()
+        .enumerate()
+        .map(|(i, &e)| (i as f64 - line as f64) * e)
+        .sum::<f64>()
+        / read;
+    let other: f64 = profile
+        .iter()
+        .zip(&rows)
+        .filter(|&(_, row)| (row ^ rows[line]) & 1 == 1)
+        .map(|(&e, _)| e)
+        .sum();
+    let left = mean(stream.residual().iter().map(|&v| f64::from(v)));
+    let lines = chain.layout().rows();
+    Trail {
+        delay: delay / f64::from(lines),
+        lines,
+        kept: (read + left) / 10_000.0,
+        other: other / 10_000.0,
+    }
+}
+
+#[test]
+fn the_transfer_trail_spans_the_same_fraction_of_the_frame_at_every_size() {
+    // A starved clock: a row at 30 % of the frame trails some 16 native rows, one at
+    // 80 % some 40, about 1 % and 2.4 % of the frame.
+    let cte = 0.97;
+    for fraction in [0.3, 0.8] {
+        let still = trail(Mode::Still, None, cte, fraction);
+        assert!(
+            (still.kept - 1.0).abs() < 1e-4,
+            "{} of the charge",
+            still.kept
+        );
+        let still = still.delay;
+        assert!(
+            still > 0.005,
+            "the trail behind row {fraction} is only {still} of the frame"
+        );
+        for size in [(568, 426), (300, 200), (160, 120)] {
+            let small = trail(Mode::Still, Some(size), cte, fraction);
+            assert!(
+                (small.kept - 1.0).abs() < 1e-4,
+                "{size:?}: {} of the charge",
+                small.kept
+            );
+            let small = small.delay;
+            assert!(
+                (small / still - 1.0).abs() < 0.05,
+                "a still {size:?} trails {small:.5} of the frame behind row {fraction}, the native sensor {still:.5}"
+            );
+        }
+        // The movie reads every fourth row pair, summing the empty packets between the
+        // pairs into the next read line, so its trail keeps the still's extent. The
+        // pairs set the frame's pitch: a trail shorter than a line lands in the pair's
+        // second row or the next pair's first, so the movie agrees within a line.
+        let Trail {
+            delay: movie,
+            lines,
+            kept,
+            ..
+        } = trail(Mode::Movie, None, cte, fraction);
+        assert!((kept - 1.0).abs() < 1e-4, "movie: {kept} of the charge");
+        assert!(
+            (movie - still).abs() * f64::from(lines) < 1.0,
+            "the native movie trails {movie:.5} of the frame behind row {fraction}, the still {still:.5}"
+        );
+        for size in [(568, 426), (300, 200), (160, 120)] {
+            let Trail {
+                delay: small,
+                lines,
+                kept,
+                ..
+            } = trail(Mode::Movie, Some(size), cte, fraction);
+            assert!(
+                (kept - 1.0).abs() < 1e-4,
+                "movie {size:?}: {kept} of the charge"
+            );
+            assert!(
+                (small - movie).abs() * f64::from(lines) < 1.0,
+                "a movie {size:?} trails {small:.5} of the frame behind row {fraction}, the native movie {movie:.5}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_transfer_trail_joins_the_other_mosaic_row_in_the_native_share_at_every_size() {
+    // The deferred charge an odd number of rows behind its packet lands on the other
+    // row of the mosaic: most of it for a short trail, about half for a long one. A
+    // small sensor's row stands for many native rows of one colour and keeps the split.
+    for cte in [0.9995, 0.97] {
+        for fraction in [0.3, 0.8] {
+            let native = trail(Mode::Still, None, cte, fraction);
+            let lost = 1.0 - math::powf(cte, fraction * 1704.0);
+            assert!(
+                native.other > 0.3 * lost,
+                "cte {cte}: only {:.4} of row {fraction}'s charge reaches the other mosaic row",
+                native.other
+            );
+            for size in [(568, 426), (300, 200), (160, 120)] {
+                let small = trail(Mode::Still, Some(size), cte, fraction);
+                assert!(
+                    (small.other / native.other - 1.0).abs() < 0.02,
+                    "cte {cte}, {size:?}: {:.4} of row {fraction}'s charge reaches the other mosaic row, natively {:.4}",
+                    small.other,
+                    native.other
+                );
+            }
+        }
     }
 }
 
@@ -634,6 +923,7 @@ fn every_bend() -> Preset {
             wave: Wave::Noise,
             freq_hz: 45.0,
             depth: 0.2,
+            phase_skew: 0.007,
         }),
         cds_lag_px: 2.5,
         cds_mix: 0.3,
