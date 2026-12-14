@@ -723,7 +723,7 @@ impl App {
         self.shown.as_ref().and_then(|shown| shown.hold.as_ref())
     }
 
-    /// Whether the frame on screen is the full render of the current preset.
+    /// Whether the frame on screen is the full render of the current preset, and of the chosen video frame.
     #[must_use]
     pub fn shows_full_render(&self) -> bool {
         self.full_on_screen().is_some()
@@ -806,10 +806,20 @@ impl App {
         None
     }
 
-    /// The frame on screen if it is the full render of the current preset.
+    /// The frame on screen if it is the full render of the current preset and scene.
+    ///
+    /// While a newly chosen video frame is decoded, the render on screen is still the
+    /// last frame's, so it is not the full render of the chosen one.
     fn full_on_screen(&self) -> Option<&Shown> {
+        let chosen = self
+            .video
+            .as_ref()
+            .is_none_or(|video| video.loaded == video.index);
         self.shown.as_ref().filter(|shown| {
-            !shown.preview && self.generations.is_latest(shown.generation) && self.settle.is_none()
+            chosen
+                && !shown.preview
+                && self.generations.is_latest(shown.generation)
+                && self.settle.is_none()
         })
     }
 
@@ -2130,7 +2140,9 @@ impl App {
                 if target == Some(Target::Panel(PanelId::Power)) {
                     ui.scroll_to_cursor(Some(Align::TOP));
                 }
-                edit |= self.panels.rail.show(ui, bench, &base);
+                edit |= ui
+                    .push_id(PanelId::Power, |ui| self.panels.rail.show(ui, bench, &base))
+                    .inner;
                 ui.add_space(theme::GRID);
                 ui.separator();
                 ui.add_space(theme::GRID);
@@ -2143,7 +2155,11 @@ impl App {
                             .map(|hold| (hold.time_s, shown.moved.as_slice()))
                     }),
                 };
-                edit |= self.panels.drift.show(ui, bench, &take);
+                edit |= ui
+                    .push_id(PanelId::Drift, |ui| {
+                        self.panels.drift.show(ui, bench, &take)
+                    })
+                    .inner;
                 ui.add_space(theme::GRID * 2.0);
             });
         self.knobs = bench.take_drawn();
@@ -2371,6 +2387,11 @@ fn band_hover(band: Band) -> String {
 }
 
 /// Draws one inspector panel, scrolled into view if `target` asks for it, and a separator.
+///
+/// The panel's widgets take their ids under the panel's own, so a line that comes or
+/// goes in a panel above, such as a readout that a render or an opened file brings,
+/// changes no id below it, and a click pressed before it and released after it still
+/// reaches the control it pressed.
 fn section(
     ui: &mut Ui,
     target: Option<Target>,
@@ -2380,7 +2401,7 @@ fn section(
     if target == Some(Target::Panel(id)) {
         ui.scroll_to_cursor(Some(Align::TOP));
     }
-    let edit = show(ui);
+    let edit = ui.push_id(id, show).inner;
     ui.add_space(theme::GRID);
     ui.separator();
     ui.add_space(theme::GRID);

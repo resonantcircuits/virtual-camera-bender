@@ -529,6 +529,35 @@ fn a_section_roll_leaves_every_other_byte() {
     }
 }
 
+/// A processor roll keeps a colour matrix the preset writes, which no roll sets.
+#[test]
+fn a_processor_roll_keeps_the_presets_colour_matrix() {
+    let camera = camera();
+    let matrix = [[0.9, 0.1, 0.0], [-0.2, 1.1, 0.1], [0.0, -0.1, 1.1]];
+    let mut base = random::roll(&camera, 5, Scope::All, Band::Broken);
+    base.isp = Some(IspOverride {
+        xyz_to_cam: Some(matrix),
+        tone_contrast: Some(1.3),
+        ..IspOverride::default()
+    });
+    for band in BANDS {
+        for seed in 0..12 {
+            let rolled = [
+                random::roll_section(&base, &camera, Section::Processor, band, seed),
+                random::roll_family(&base, &camera, Family::Processor, band, seed),
+            ];
+            for next in rolled {
+                assert_eq!(
+                    next.isp.as_ref().and_then(|isp| isp.xyz_to_cam),
+                    Some(matrix),
+                    "{band} seed {seed} kept the colour matrix"
+                );
+                next.validate().expect("validates");
+            }
+        }
+    }
+}
+
 #[test]
 fn clearing_a_section_restores_the_camera_there() {
     let camera = camera();
@@ -690,6 +719,30 @@ fn values_follow_the_severity_along_their_curves() {
             "{key}: {means:?}"
         );
     }
+}
+
+/// A shipped preset's description opens with a phrase, not a rolled name.
+///
+/// A re-roll of part of a preset writes its description anew under the preset's rolled
+/// name; a hand-written opening such as "The camera as built" would describe a bent
+/// camera as unbent.
+#[test]
+fn a_hand_written_description_holds_no_rolled_name() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../presets");
+    let mut shipped = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let preset: Preset = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(preset.description.is_some(), "{}", path.display());
+        assert_eq!(
+            random::name(&preset),
+            None,
+            "{} opens with a phrase, not a name",
+            path.display()
+        );
+        shipped += 1;
+    }
+    assert!(shipped >= 35, "{shipped} shipped presets");
 }
 
 #[test]

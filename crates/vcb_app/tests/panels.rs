@@ -925,6 +925,39 @@ fn the_long_edge_knob_reads_off_at_zero_and_spans_the_previews() {
     );
 }
 
+/// Where a label drawn after the readout panel lands, the camera having run `running` frames.
+fn below_readout(running: Option<u64>) -> egui::Rect {
+    let camera = camera();
+    let mut preset = Preset::new("a520");
+    let timing = Timing::derive(&camera, &preset, 640, 480).expect("derives");
+    let ctx = egui::Context::default();
+    let mut below = egui::Rect::NOTHING;
+    let mut output = ctx.run_ui(RawInput::default(), |ui| {
+        ReadoutPanel::default().show(ui, &mut preset, &camera, Some(&timing), running);
+        below = ui.label("below").rect;
+    });
+    // No renderer takes the font atlas.
+    output.textures_delta.clear();
+    below
+}
+
+/// The panels under the readout keep their place when the first full render arrives.
+///
+/// The power-on line is there before the camera has run, so the render that starts it
+/// counting moves no control under a person's pointer.
+#[test]
+fn the_readout_panel_keeps_its_height_before_the_camera_has_run() {
+    let before = below_readout(None);
+    assert!(before.is_positive(), "the label is drawn: {before:?}");
+    for running in [1, 250] {
+        assert_eq!(
+            below_readout(Some(running)),
+            before,
+            "after {running} frames the panel is as tall as before the first"
+        );
+    }
+}
+
 #[test]
 fn panel_presets_render_without_errors() {
     let (mut preset, _) = everything();

@@ -34,8 +34,9 @@ validation sheet puts our HPF, DIV and INV renders beside them; it is built by
 
 ## Build and run
 
-You need Rust 1.93 or later. Video also needs `ffmpeg` and `ffprobe` on `PATH` (or
-named by `VCB_FFMPEG` and `VCB_FFPROBE`).
+You need Rust 1.95 or later; in the repository rustup builds with the 1.99.1 that
+`rust-toolchain.toml` pins for the gates. Video also needs `ffmpeg` and `ffprobe` on
+`PATH` (or named by `VCB_FFMPEG` and `VCB_FFPROBE`).
 
 ```sh
 cargo build --release
@@ -83,8 +84,10 @@ from their knobs' ranges under one severity (`gentle`, `broken`, `wrecked` or
 description of what it holds. `--family` keeps a roll to one stage (`optics`, `sensor`,
 `readout`, `afe`, `bus`, `clock`, `power`, `memory`, `processor`); `--from <preset>`
 with `--family` or `--section` re-rolls that part of an existing preset and keeps the
-rest. Without `--seed` the seed comes from the clock and is printed, so a run can be
-repeated:
+rest. `--hands` also rolls the bender's hands for a video, a `[drift]` section from the
+same seed and band; with `--from` and neither `--family` nor `--section` it rolls the
+hands alone. Without `--seed` the seed comes from the clock and is printed, so a run can
+be repeated:
 
 ```sh
 vcb roll --out rolls --severity broken --count 8 --seed 42
@@ -101,8 +104,8 @@ and `--fps`. `vcb help <command>` lists the rest.
 ## Desktop app
 
 `cargo run --release -p vcb_app -- samples/sample-01.jpg` opens the app (binary
-`vcb-app`, Rust 1.95 or later) with the sample photo in front of the camera; without a
-file, open an image or a video with "Open…" or drop it on the window. Run it from the
+`vcb-app`) with the sample photo in front of the camera; without a file, open an image
+or a video with "Open…" or drop it on the window. Run it from the
 repository root so it finds `cameras/` (or set `VCB_CAMERAS`) and the `presets/` list,
 or build `target/Virtual Camera Bender.app` with `scripts/bundle-macos.sh`, which
 carries both. The inspector holds every stage in signal order, in physical units:
@@ -249,7 +252,9 @@ Stage 22 adds a preset's JPEG quality, the processor's mosaic phase, the lens's 
 colour with a decentred element and CCD column and cluster defects, with their controls
 and three presets. Milestone 6 adds the roller of random presets: `vcb roll`, the app's
 Randomize bar, dice and the gallery's lab, and the bender's hands on the knobs during a
-video (`[drift]`), in the core, the command line and the app; tuning its feel is next.
+video (`[drift]`), in the core, the command line and the app, with the feel of its rolls
+and of the hands tuned by eye on photographs and clips
+(`docs/research/milestone6-tuning-notes.md`).
 A GPU path and more cameras are later milestones.
 
 ## Legacy version

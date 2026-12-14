@@ -5,6 +5,42 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Stage 24
+
+A review and consistency pass over everything since `v0.3.0`.
+
+#### Fixed
+
+- A click in the inspector is no longer lost when a render or an opened file arrives
+  while the button is down. The readout panel's power-on line appeared only after the
+  first full render, so every panel below moved down a row and every widget after it
+  took another id; the line now reads 0 frames until then, and each panel's widgets
+  take their ids under the panel's own. This was the flaky dice test in `randomize`
+  (about one run in six under load).
+- `App::shows_full_render` and the image export took the last frame's full render for
+  a newly chosen video frame's while that frame decoded, so an image export in that
+  time wrote the last frame under the chosen frame's name.
+- A processor roll (its die, a processor family roll, `vcb roll --from` with the
+  processor) keeps the preset's colour matrix, `[isp] xyz_to_cam`, which no roll sets.
+- `random::name` reads a rolled name only, words ending in a hyphen and a number, so a
+  re-roll of part of a shipped preset no longer keeps its opening phrase as a name
+  ("The camera as built: a sagging supply rail …"); `vcb roll` then names it after the
+  source's file stem.
+
+#### Changed
+
+- Tests: a click held while a file opens, the readout panel's height before the first
+  render, a video frame still decoding, a processor roll's colour matrix and the
+  shipped presets' descriptions. The app's drift tests render on a 160-pixel sensor
+  and the decoding test at match-input size (29 s and 13 s before, 9 s and 1.3 s now).
+- `vcb_cli` drops the `tracing` dependency it never used.
+- Documents: the README's roller status, `vcb roll --hands` and Rust version; the
+  guide's knob ranges for the clocks, the AFE, the bus and the processor and the
+  readout's power-on line; the architecture's knob bounds (the panels read the core's
+  table), a processor roll's colour matrix and its list of test files; the range
+  table's comments; this changelog's stage entries in order.
+- No golden changes; no roll of a preset without a colour matrix changes.
+
 ### Stage 23f
 
 The roller's feel, tuned by eye on the user's photographs at the gallery's 300 pixels,
@@ -61,6 +97,47 @@ and the bender's hands tuned on clips (`docs/research/milestone6-tuning-notes.md
   whole pixel periods, holds still (a hand on it flooded the frame green and back).
 - The pinned bytes of `tests/random.rs` and `tests/drift.rs`.
 - No golden changes.
+
+### Stage 23e
+
+Drift: the bender's hands on the knobs during a video.
+
+#### Added
+
+- `[drift]` in the preset (`preset::Drift`): `wander_frac` (0 to 1, default 0.1), how
+  far each knob wanders either way as a fraction of its working span; `speed_hz`
+  (above 0, at most 10, default 0.5), how often the hands take a new heading; `jog_hz`
+  (0 to 10, default 0), the mean rate of jogs. Validated, written only when set, inert
+  at `wander_frac = 0` and `jog_hz = 0`.
+- `vcb_core::drift`: `Hands::new(camera, preset)` and `Hands::at(time_s)`, the preset
+  as the hands hold it at a time into the take, and `drift::drifted`. Every knob the
+  preset sets wanders around its value on a smooth (C1), zero-mean, band-limited track of
+  its own, a Catmull-Rom spline through hashed points `1 / speed_hz` apart, on the knob's
+  own scale over its working span (clean end to destroyed end) and within its bounds;
+  jogs, a Poisson process of rate `jog_hz`, each move one switch, selector or probe to
+  another setting on the camera's own pins. Values depend on the time alone (the same
+  at any frame rate, after a scrub or a restart) and are the preset's at time 0, so
+  frame 0 of a video is the still. A section the preset does not set, a field left to
+  the camera and a knob at zero never move.
+- `Simulator::drift_to(time_s)` applies the drifted preset through the kept
+  reconfiguration before a frame, doing nothing for inert hands or unmoved knobs;
+  `Simulator::held()` returns the preset in effect while `preset()` stays the one set.
+- `random::Motion` and `Range::motion()`: each range says whether its field wanders,
+  jogs or holds still during a take, with the reason for the fields held still (the
+  unit's defects, soldered parts, the glass, the scene's NIR estimate, the leak's edge
+  and light, `reaches_jpeg`, the exposure, the processor's settings).
+  `random::DriftRanges` and `Ranges::drift()` give the `[drift]` fields' ranges; the
+  roller does not roll drift yet.
+- `vcb render-video` moves the knobs before every frame at `index / fps` of the output
+  and says so on stderr; `vcb inspect` prints what a preset's hands do; `vcb render`
+  notes that a still ignores `[drift]`.
+- Tests (`crates/vcb_core/tests/drift.rs`, `vcb_cli`'s `cli.rs`): the section's reading
+  and validation, inert hands byte-identical over a video and frame 0 the still's,
+  every knob of a full preset moving and every other field still, nothing patched in,
+  range containment with the preset resolving, smoothness at 30 fps, zero mean and
+  independence, determinism, frame-rate independence, scrub and restart equality, one
+  setting a jog on valid pins, pinned bytes. A bench, `cargo bench -p vcb_core --bench
+  drift`.
 
 ### Stage 23d
 
@@ -186,46 +263,6 @@ knob reading its range from the core's table; offscreen screenshots of the windo
   height now puts below the fold.
 - `presets::Current::saved` is an `Option`; `Current::rolled` makes a roll's.
 - No golden changes.
-### Stage 23e
-
-Drift: the bender's hands on the knobs during a video.
-
-#### Added
-
-- `[drift]` in the preset (`preset::Drift`): `wander_frac` (0 to 1, default 0.1), how
-  far each knob wanders either way as a fraction of its working span; `speed_hz`
-  (above 0, at most 10, default 0.5), how often the hands take a new heading; `jog_hz`
-  (0 to 10, default 0), the mean rate of jogs. Validated, written only when set, inert
-  at `wander_frac = 0` and `jog_hz = 0`.
-- `vcb_core::drift`: `Hands::new(camera, preset)` and `Hands::at(time_s)`, the preset
-  as the hands hold it at a time into the take, and `drift::drifted`. Every knob the
-  preset sets wanders around its value on a smooth (C1), zero-mean, band-limited track of
-  its own, a Catmull-Rom spline through hashed points `1 / speed_hz` apart, on the knob's
-  own scale over its working span (clean end to destroyed end) and within its bounds;
-  jogs, a Poisson process of rate `jog_hz`, each move one switch, selector or probe to
-  another setting on the camera's own pins. Values depend on the time alone (the same
-  at any frame rate, after a scrub or a restart) and are the preset's at time 0, so
-  frame 0 of a video is the still. A section the preset does not set, a field left to
-  the camera and a knob at zero never move.
-- `Simulator::drift_to(time_s)` applies the drifted preset through the kept
-  reconfiguration before a frame, doing nothing for inert hands or unmoved knobs;
-  `Simulator::held()` returns the preset in effect while `preset()` stays the one set.
-- `random::Motion` and `Range::motion()`: each range says whether its field wanders,
-  jogs or holds still during a take, with the reason for the fields held still (the
-  unit's defects, soldered parts, the glass, the scene's NIR estimate, the leak's edge
-  and light, `reaches_jpeg`, the exposure, the processor's settings).
-  `random::DriftRanges` and `Ranges::drift()` give the `[drift]` fields' ranges; the
-  roller does not roll drift yet.
-- `vcb render-video` moves the knobs before every frame at `index / fps` of the output
-  and says so on stderr; `vcb inspect` prints what a preset's hands do; `vcb render`
-  notes that a still ignores `[drift]`.
-- Tests (`crates/vcb_core/tests/drift.rs`, `vcb_cli`'s `cli.rs`): the section's reading
-  and validation, inert hands byte-identical over a video and frame 0 the still's,
-  every knob of a full preset moving and every other field still, nothing patched in,
-  range containment with the preset resolving, smoothness at 30 fps, zero mean and
-  independence, determinism, frame-rate independence, scrub and restart equality, one
-  setting a jog on valid pins, pinned bytes. A bench, `cargo bench -p vcb_core --bench
-  drift`.
 
 ### Stage 23b
 
@@ -247,56 +284,6 @@ The roller on the command line.
   the roll takes a suffix (`-2`). The output loads in `vcb presets`, `vcb sheet` and
   every other command.
 
-### Stage 22d
-
-The models of stage 22b get their controls, three presets and the guide.
-
-#### Added
-
-- Optics panel: a *Lens* block with its own switch, the lens as the factory built it or
-  reassembled. *Red shift* and *Blue shift* (−2 to 2 % of the half diagonal at the
-  corner, linear, dimmed at the camera's `[lens] lateral_ca_frac` until moved) and
-  *Decentre x* and *Decentre y* (−100 to 100 % of the half width and height, linear);
-  a readout gives red's and blue's distance from green at the far corner in photosites
-  of the native sensor. The filter's switch and the lens's share `[bend.optics]`: a lens
-  reassembled with the filter seated writes `ir_cut_pulled_frac = 0`, so the lens
-  knobs never pull the filter, and a lens-only section loads with the filter seated.
-  A fresh lens has red 0.4 % out and blue 0.3 % in on a centred axis.
-- Sensor panel: a *Damaged array* block with its own switch, the array intact or
-  damaged: *Dead columns*, *Hot columns*, *Trap columns*, *Dead clusters* and *Hot
-  clusters* (none, then 0.1 to 100 per megapixel of the native sensor, logarithmic) and
-  *Trap capacity* (10 to 150,000 e, logarithmic, dimmed at the core's 500 until moved).
-  A readout counts the defects the densities place on this unit's native sensor. The
-  block shares `[bend.sensor]` with the sensor bend's heat and bias, each switch
-  writing only its own fields. A fresh array has 1 dead, 0.5 hot and 1 trap column per
-  megapixel and 2 clusters of each kind.
-- Readout panel: *JPEG quality*, superfine, fine or normal, dimmed at the readout mode's
-  own quality until picked (`[readout] jpeg`). The processor panel's JPEG encoder shows
-  the quality in effect, the preset's or the camera's.
-- Processor panel: *Mosaic phase*, a choice among the four Bayer layouts named as the
-  processor reads the sensor (RGGB, GRBG, GBRG, BGGR on the A520), dimmed at the
-  sensor's own (`[isp] cfa_phase`), with a hint saying what the processor makes of it.
-  The white balance and auto-exposure mode rows gain tooltips.
-- The strip lights the scene for a reassembled lens, the sensor for a damaged array,
-  the processor for a mosaic phase, and the JPEG for a picked quality, leading to the
-  Readout panel; a compressed buffer in the bent memory still comes first.
-- Presets `a520-zipper` (the processor one row off the mosaic under grey world: a
-  green-magenta maze), `a520-broken-panel` (dead, hot and trapping columns, dead and hot
-  clusters) and `a520-tourist` (Normal JPEG quality and a decentred lens with lateral
-  colour, the filter seated), with goldens and `docs/research/stage22-tuning-notes.md`.
-  35 presets in all.
-- Tests: `stage22_panels` in `vcb_app` (load, apply, reset, the inert states, the
-  lens-only and defects-only sections, byte-for-byte round trips of the new presets,
-  clicks on the new choices, the strip, the readouts, the trap capacity's default
-  against the core's, the running camera kept through every new knob).
-
-#### Changed
-
-- `panels::override_choice` takes a tooltip.
-- `ReadoutPanel::show` takes the camera, for its JPEG quality.
-- `README.md`, `docs/USER-GUIDE.md` (the new controls, `--jpeg`, three walkthroughs)
-  and `docs/research/legacy-presets-audit.md` (section 3, items 2 to 5 built).
-- No golden changes but the three new ones.
 ### Stage 23a
 
 The roller: a range for every bend field, and seeded, coherent random presets under
@@ -351,6 +338,57 @@ one latent severity (`vcb_core::random`).
 
 - Nothing renders differently: no golden moves.
 
+### Stage 22d
+
+The models of stage 22b get their controls, three presets and the guide.
+
+#### Added
+
+- Optics panel: a *Lens* block with its own switch, the lens as the factory built it or
+  reassembled. *Red shift* and *Blue shift* (−2 to 2 % of the half diagonal at the
+  corner, linear, dimmed at the camera's `[lens] lateral_ca_frac` until moved) and
+  *Decentre x* and *Decentre y* (−100 to 100 % of the half width and height, linear);
+  a readout gives red's and blue's distance from green at the far corner in photosites
+  of the native sensor. The filter's switch and the lens's share `[bend.optics]`: a lens
+  reassembled with the filter seated writes `ir_cut_pulled_frac = 0`, so the lens
+  knobs never pull the filter, and a lens-only section loads with the filter seated.
+  A fresh lens has red 0.4 % out and blue 0.3 % in on a centred axis.
+- Sensor panel: a *Damaged array* block with its own switch, the array intact or
+  damaged: *Dead columns*, *Hot columns*, *Trap columns*, *Dead clusters* and *Hot
+  clusters* (none, then 0.1 to 100 per megapixel of the native sensor, logarithmic) and
+  *Trap capacity* (10 to 150,000 e, logarithmic, dimmed at the core's 500 until moved).
+  A readout counts the defects the densities place on this unit's native sensor. The
+  block shares `[bend.sensor]` with the sensor bend's heat and bias, each switch
+  writing only its own fields. A fresh array has 1 dead, 0.5 hot and 1 trap column per
+  megapixel and 2 clusters of each kind.
+- Readout panel: *JPEG quality*, superfine, fine or normal, dimmed at the readout mode's
+  own quality until picked (`[readout] jpeg`). The processor panel's JPEG encoder shows
+  the quality in effect, the preset's or the camera's.
+- Processor panel: *Mosaic phase*, a choice among the four Bayer layouts named as the
+  processor reads the sensor (RGGB, GRBG, GBRG, BGGR on the A520), dimmed at the
+  sensor's own (`[isp] cfa_phase`), with a hint saying what the processor makes of it.
+  The white balance and auto-exposure mode rows gain tooltips.
+- The strip lights the scene for a reassembled lens, the sensor for a damaged array,
+  the processor for a mosaic phase, and the JPEG for a picked quality, leading to the
+  Readout panel; a compressed buffer in the bent memory still comes first.
+- Presets `a520-zipper` (the processor one row off the mosaic under grey world: a
+  green-magenta maze), `a520-broken-panel` (dead, hot and trapping columns, dead and hot
+  clusters) and `a520-tourist` (Normal JPEG quality and a decentred lens with lateral
+  colour, the filter seated), with goldens and `docs/research/stage22-tuning-notes.md`.
+  35 presets in all.
+- Tests: `stage22_panels` in `vcb_app` (load, apply, reset, the inert states, the
+  lens-only and defects-only sections, byte-for-byte round trips of the new presets,
+  clicks on the new choices, the strip, the readouts, the trap capacity's default
+  against the core's, the running camera kept through every new knob).
+
+#### Changed
+
+- `panels::override_choice` takes a tooltip.
+- `ReadoutPanel::show` takes the camera, for its JPEG quality.
+- `README.md`, `docs/USER-GUIDE.md` (the new controls, `--jpeg`, three walkthroughs)
+  and `docs/research/legacy-presets-audit.md` (section 3, items 2 to 5 built).
+- No golden changes but the three new ones.
+
 ### Stage 22c
 
 The fix round: previews and thumbnails show the transfer loss and the CDS echo of the
@@ -397,6 +435,7 @@ full render, and the gain modulation tilts.
 - `docs/ARCHITECTURE.md` explains the clean camera's red and blue excess far from the
   register: the trail carries charge into the other mosaic row, whose larger
   white-balance gain develops it as colour.
+
 ### Stage 22b
 
 Four small physical models in the core: the JPEG quality, the processor's mosaic
@@ -482,7 +521,7 @@ The same bytes on every platform.
   that a render on one thread gives the golden bytes, and that `vcb render`
   reproduces two golden frames through the files in the profile the tests run in.
 
-### Stage 22
+### Stage 22a
 
 The previews' look in a full render: a small virtual sensor on demand.
 

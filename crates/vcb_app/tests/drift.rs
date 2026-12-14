@@ -69,13 +69,15 @@ fn photo(dir: &Path) -> PathBuf {
     path
 }
 
-/// A rail bend and a bus bend at match-input resolution with hands that wander far and fast.
+/// A rail bend and a bus bend on a 160-pixel match-input sensor with hands that wander far and fast.
 ///
 /// The rail's load and the bus bend's pot wander; jogs flip the bend's switches now and
 /// then, so a frame's look depends on where the hands are.
 fn drifting() -> Preset {
     let mut preset = presets::load_preset(&root().join("presets/a520-hpf.toml")).expect("shipped");
     preset.readout.resolution = Resolution::MatchInput;
+    // Half the clip's size: frames compare alike at any size and render four times faster.
+    preset.readout.long_edge = Some(160);
     preset.bend.rail = Some(RailBend {
         load_ma: 200.0,
         ripple_mv: 40.0,
@@ -490,7 +492,10 @@ fn the_export_moves_the_knobs_as_render_video_does() {
     }
     assert_eq!(index, 20);
 
-    // And the file the export writes holds the frames render-video's file holds.
+    // And the file the export writes holds the frames render-video's file holds. Both
+    // files are encoded here, by the same ffmpeg with the same settings, and x264 gives
+    // the same stream for the same frames unless asked not to (`--non-deterministic`),
+    // so the comparison holds on any machine without a stored reference.
     let exported_path = dir.join("export.mp4");
     export(&camera, &preset, clip, exported_path.clone());
     let exported = decoded(&exported_path);

@@ -89,6 +89,9 @@ pub(crate) enum Part {
 }
 
 /// Rebuilds `section` of `preset` with the parts `required` and more as the severity allows.
+///
+/// The processor's colour matrix, which the table does not cover and no roll sets,
+/// stays as the preset writes it.
 pub(crate) fn roll(
     section: Section,
     ranges: &Ranges,
@@ -97,6 +100,7 @@ pub(crate) fn roll(
     required: &[Part],
     preset: &mut Preset,
 ) {
+    let matrix = colour_matrix(preset);
     section.clear(preset);
     let parts = choose(section, draw, required);
     let has = |part: Part| parts.contains(&part);
@@ -128,7 +132,20 @@ pub(crate) fn roll(
             let (isp, jpeg) = processor(ranges, draw, &has);
             preset.isp = isp;
             preset.readout.jpeg = jpeg;
+            keep_colour_matrix(preset, matrix);
         }
+    }
+}
+
+/// The processor's colour matrix `preset` writes, which no roll sets.
+pub(crate) fn colour_matrix(preset: &Preset) -> Option<[[f64; 3]; 3]> {
+    preset.isp.as_ref().and_then(|isp| isp.xyz_to_cam)
+}
+
+/// Writes `matrix`, if any, back into the processor's settings of a rolled `preset`.
+pub(crate) fn keep_colour_matrix(preset: &mut Preset, matrix: Option<[[f64; 3]; 3]>) {
+    if matrix.is_some() {
+        preset.isp.get_or_insert_default().xyz_to_cam = matrix;
     }
 }
 

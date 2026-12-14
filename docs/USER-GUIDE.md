@@ -189,25 +189,28 @@ blocks fine detail, most visible on a small sensor. It reaches the still and the
 alike, and the compressed buffer in a bent memory. In the preset it is `[readout]
 jpeg`, and `--jpeg` on the command line. *Orientation*: how the camera is held; auto
 turns it for tall images.
-*Seed* (0 to 4 294 967 295): the noise; R draws a new one. Below: the derived sensor and
-output size, with the long edge that limits them, and the clocks.
+*Seed* (0 to 4 294 967 295): the noise; R draws a new one. Below: the frames the camera
+has run since power-on, the derived sensor and output size, with the long edge that
+limits them, and the clocks.
 
 **Clocks** (bend). *Transfer loss* (ppm, 0.1 to 100 000): charge left behind per
 vertical transfer; the A520 loses 10, 1000 smears highlights downwards by a couple
 of lines, 10 000 and up melts them. The trail counts the camera's own rows, so a
 preview shows the melt of the full render; the charge it carries into the other row
-of the mosaic tints it, magenta under the daylight balance. *V pulse drops* (Hz, 0 to about 20): rate of
-vertical clock faults, which repeat or skip rows. *Stall length* (lines, 1 to 50):
-how long such a fault lasts. *H glitches* (Hz, 0 to about 20): rate of horizontal
-register glitches, bands of lines shifted sideways. *Glitch shift* (% of line, 5 to
-50): how far a band can shift.
+of the mosaic tints it, magenta under the daylight balance. *V pulse drops* (Hz, 0 to 1000; a few a
+second show, 25 is heavy): rate of vertical clock faults, which repeat or skip rows.
+*Stall length* (lines, 1 to 500): how long such a fault lasts. *H glitches* (Hz, 0 to
+1000; about 15 a second show, 120 is heavy): rate of horizontal register glitches,
+bands of lines shifted sideways. *Glitch shift* (% of line, 0 to 100): how far a band
+can shift.
 
 **Analog front end** (bend). The *injected oscillator* adds a waveform (sine,
 square, saw or sample-and-hold noise) before the gain. *Frequency* (Hz, 1 to
 30 000 000) sets band spacing; the panel shows the lines per cycle, so 1 kHz gives
-bands about 7.6 lines apart. *Amplitude* (V, 0.005 to 0.2) sets their strength.
+bands about 7.6 lines apart. *Amplitude* (V, 0 to 1; 30 mV gives soft bands, 100 mV black troughs) sets their
+strength.
 *Phase skew* (cycles per line, −0.5 to 0.5) tilts them. *Gain modulation* swings
-the amplifier's gain by *Depth* (%, 5 to 50) at its own *Frequency*, with its own
+the amplifier's gain by *Depth* (%, 0 to 100) at its own *Frequency*, with its own
 *Phase skew*: give it the injected oscillator's frequency and skew and one carrier
 drives both, the gain's bands tilting with the input's. *CDS clamp timing*: *Reset
 lag* (px, 0 to 32) takes the reset sample late by that many pixel periods of the
@@ -251,9 +254,9 @@ show nothing. In the preset it is `[bend.serial] bit_error`, a probability (0.00
 for 1 per 1000 bits).
 
 **Bus bend** (bend). The A520's data-bus mod as a front panel: the DIP switches pick
-the source lines D11 to D2, the *Capacitor* (µF, 0.01 to 10) and *Pot* (kΩ, 0 to 1)
+the source lines D11 to D2, the *Capacitor* (µF, 0.001 to 100) and *Pot* (kΩ, 0 to 1)
 form the variable high-pass, *Pot node* puts the pot after the capacitor (F) or on
-the source bus (S, as the schematic draws it), the *Patch resistor* (Ω, 0 to 10 000)
+the source bus (S, as the schematic draws it), the *Patch resistor* (Ω, 0 to 100 000)
 sits in each tapped line, *Bypass/Function* and *Invert/Divide* choose the gate, the
 target selector drives D11 to D4 or ground, and *Common bus* joins both banks.
 
@@ -281,15 +284,15 @@ The sensor and the AFE keep the true mosaic. The hint under it says what the pro
 makes of the sensor. In the preset it is `[isp] cfa_phase = [dx, dy]`, each 0 or 1.
 *White balance*: daylight gains, auto
 (grey world per frame) or servo (follows the scene with a lag); *Red* and *Blue
-gain* (×, 1 to 3); *Servo lag* (s, 0.1 to 2). *Tone*: *Contrast* (×, 0.8 to 1.6),
-*Toe* (% of white, 0 to 5), *Shoulder* (% of range, 0 to 30). *Chroma NR* and *Luma
-NR* (px, 0 to 5) blur colour and flat luma; *Sharpen radius* (px, 0.5 to 2) and
-*gain* (×, 0 to 1.5) set the unsharp mask. The radii are in pixels of the full
-render and the preset keeps them as fractions of its width, so their knobs reach 20
-(chroma) and 10 pixels of the native 2272-pixel width, and as many fewer of a
-smaller frame's as keep the look. *Auto-exposure*: fixed, scene (meters
-each frame) or servo (lags, as in movie mode), with *Target* (% of white, 10 to
-30) and *Servo lag* (s). The JPEG encoder's quality in effect, the preset's or the
+gain* (×, 0.25 to 8); *Servo lag* (s, 0.01 to 10). *Tone*: *Contrast* (×, 0.25 to 4),
+*Toe* (% of white, 0 to 20), *Shoulder* (% of range, 0 to 100). *Chroma NR* and *Luma
+NR* (px) blur colour and flat luma; *Sharpen radius* (px) and *gain* (×, 0 to 4) set
+the unsharp mask. The radii are in pixels of the full render and the preset keeps them
+as fractions of its width, so their knobs reach 20 (chroma) and 10 pixels (luma and the
+sharpening) of the native 2272-pixel width, and as many fewer of a smaller frame's as
+keep the look. *Auto-exposure*: fixed, scene (meters
+each frame) or servo (lags, as in movie mode), with *Target* (% of white, 1 to
+100) and *Servo lag* (s, 0.01 to 10). The JPEG encoder's quality in effect, the preset's or the
 camera's for the readout mode, and its chroma subsampling are shown read-only.
 
 **Memory** (bend; the switch leaves the SDRAM stock or bends it). The processor

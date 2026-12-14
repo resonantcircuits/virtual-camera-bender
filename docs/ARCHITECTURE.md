@@ -969,9 +969,11 @@ Tests of the public API live in `crates/*/tests/`, one file per area (`math`, `n
 `timing`, `config`, `stages`, `clean_camera`, `readout_afe`, `bus`, `codec`,
 `simulator`, `interactive`, `servo`, `optics`, `power`, `capture`, `memory`,
 `milestone3_plumbing`, `sensor_bend`, `reset`, `stage19_plumbing`, `serial`, `leak`,
-`huffman`, `jpeg_buffer`, `jpeg_path`, `jpeg_quality`, `cfa_phase`, `lens`, `defects`,
-`stage22_plumbing`, `random`, `drift`, `golden`, `io`, `video`, `cli`, and the app's
-panels, render worker, video, export and viewport); the `test-util` feature exposes internal state to them. They assert physical
+`huffman`, `jpeg_buffer`, `jpeg_path`, `long_edge`, `jpeg_quality`, `cfa_phase`, `lens`,
+`defects`, `stage22_plumbing`, `random`, `drift`, `golden`, `io`, `video`, `cli`, and the
+app's panels, inspector, randomizer, gallery and lab, drift, render worker, video,
+export, shortcuts, offscreen screenshots and viewport); the `test-util` feature exposes
+internal state to them. They assert physical
 properties and invariants, never restated constants: a 1 kHz square injection crosses
 zero twice per cycle, equal drivers meet at half rail, the divider skips pixel-rate
 edges, flat fields stay flat, the rail of an unloaded camera is the nominal to the bit,
@@ -1248,11 +1250,12 @@ bus pins are those its ADC has within the bend's banks, the SDRAM's pins those i
 and a field that replaces a camera value defaults to that value. Each section's ranges
 are built from a destructured value of its struct, every field named, so a new field
 fails to compile there until it has a range; a test compares the table's keys with
-the leaves of a preset that sets every field. The knob bounds are the app's as they
-stand, with two widened: the AFE oscillators reach 30 MHz (the knob stops at 1 MHz, but
-a carrier near half the pixel clock makes `a520-carrier-clash`), and the sensor's and
-the SDRAM's temperatures 150 °C (the knobs stop at 120 °C, where the grain first
-shows; 125 to 130 °C buries the scene).
+the leaves of a preset that sets every field. The app's knobs read their bounds, scale,
+smallest step, default and unit from the table (`vcb_app::panels::Dial`), so a roll
+never leaves a knob and a knob always shows what a roll made. The AFE oscillators reach
+30 MHz, past the pixel clock, since a carrier near half of it makes
+`a520-carrier-clash`, and the sensor's and the SDRAM's temperatures 150 °C, though the
+grain first shows near 120 °C and 125 to 130 °C buries the scene.
 
 **Sections and families.** The roller works in twelve sections: the eleven bend
 sections, `Sensor` with the `[sensor]` exposure beside `[bend.sensor]` (a lowered
@@ -1312,7 +1315,9 @@ gentle, two when broken and three in the worse part of the wrecked band. A famil
 of an existing preset rebuilds the family's sections, one or two of them, and leaves
 every other section, the seed and the description byte for byte; it takes at least one
 section, so it can pass the cap only when the rest of the preset already holds it. A
-section roll rebuilds one section whatever the cap, and `random::clear` resets one.
+section roll rebuilds one section whatever the cap, and `random::clear` resets one. A
+processor roll keeps the preset's colour matrix, which the table leaves out and no roll
+sets.
 
 **Names.** A preset has no name field and its file's name is its stem, so a rolled
 preset's name leads its description: two words from seeded lists (an adjective from
