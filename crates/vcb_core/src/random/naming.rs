@@ -83,7 +83,10 @@ pub(crate) fn draw(seed: u64, severity: f64) -> String {
 
 /// Returns the name of a rolled preset: its description's text before the first `": "`.
 ///
-/// `None` if the preset has no description or it does not start with a short name.
+/// A name is what the roller draws, words ending in a hyphen and a number
+/// (`"Dusty Box-41"`), at most 40 characters. `None` if the preset has no description
+/// or it does not start with a name, as a hand-written description's opening phrase
+/// does not (`"The camera as built: nothing bent."`).
 ///
 /// # Examples
 ///
@@ -94,11 +97,18 @@ pub(crate) fn draw(seed: u64, severity: f64) -> String {
 /// let mut preset = Preset::new("a520");
 /// preset.description = Some("Dusty Box-41: a sagging rail.".to_owned());
 /// assert_eq!(random::name(&preset), Some("Dusty Box-41"));
+/// preset.description = Some("A sagging supply rail: breathing bright bands.".to_owned());
+/// assert_eq!(random::name(&preset), None);
 /// ```
 #[must_use]
 pub fn name(preset: &Preset) -> Option<&str> {
     let (name, _) = preset.description.as_deref()?.split_once(SEPARATOR)?;
-    (!name.is_empty() && name.chars().count() <= MAX_NAME).then_some(name)
+    let (words, number) = name.rsplit_once('-')?;
+    let named = !words.trim().is_empty()
+        && !number.is_empty()
+        && number.chars().all(|c| c.is_ascii_digit())
+        && name.chars().count() <= MAX_NAME;
+    named.then_some(name)
 }
 
 /// Returns a file stem for a rolled preset: the camera and the name, lower case and hyphenated.

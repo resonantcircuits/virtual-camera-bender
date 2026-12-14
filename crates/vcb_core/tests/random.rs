@@ -721,6 +721,30 @@ fn values_follow_the_severity_along_their_curves() {
     }
 }
 
+/// A shipped preset's description opens with a phrase, not a rolled name.
+///
+/// A re-roll of part of a preset writes its description anew under the preset's rolled
+/// name; a hand-written opening such as "The camera as built" would describe a bent
+/// camera as unbent.
+#[test]
+fn a_hand_written_description_holds_no_rolled_name() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../presets");
+    let mut shipped = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let preset: Preset = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(preset.description.is_some(), "{}", path.display());
+        assert_eq!(
+            random::name(&preset),
+            None,
+            "{} opens with a phrase, not a name",
+            path.display()
+        );
+        shipped += 1;
+    }
+    assert!(shipped >= 35, "{shipped} shipped presets");
+}
+
 #[test]
 fn names_and_descriptions_are_valid_and_vary() {
     let camera = camera();
