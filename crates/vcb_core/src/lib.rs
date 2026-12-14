@@ -23,6 +23,8 @@
 //! bends, and [`Timing`] derives the clocks that tie both to the input resolution.
 //! The [`Simulator`] owns the resolved parameters, the persistent analog state and
 //! all working buffers, and renders one [`Frame`] per call.
+//! [`random`] rolls coherent random presets from a seed, within the ranges of every
+//! bend's knobs.
 //!
 //! The crate performs no I/O, reads no clocks and draws no entropy: it takes buffers
 //! and a seed, so a given input, preset, seed and frame index always produce the same
@@ -65,6 +67,7 @@ pub mod plane;
 pub mod post;
 pub mod power;
 pub mod preset;
+pub mod random;
 pub mod readout;
 mod resample;
 pub mod scene;
