@@ -12,18 +12,25 @@ use std::time::{Duration, Instant};
 use eframe::App as _;
 use eframe::egui::{self, RawInput, ViewportCommand};
 use vcb_app::app::{App, Command, Setup};
+use vcb_app::presets;
 use vcb_app::render::Generations;
-use vcb_core::Frame;
+use vcb_core::preset::Resolution;
+use vcb_core::{Frame, Preset};
 
 fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
 }
 
-/// A small gradient photo on disk.
-fn photo() -> PathBuf {
+/// The scratch folder of this test binary.
+fn scratch() -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("vcb_app_app");
     std::fs::create_dir_all(&dir).expect("scratch directory");
-    let path = dir.join("gradient.png");
+    dir
+}
+
+/// A small gradient photo on disk.
+fn photo() -> PathBuf {
+    let path = scratch().join("gradient.png");
     let (width, height) = (96, 72);
     let rgb = (0..width * height)
         .flat_map(|i| {
@@ -108,6 +115,12 @@ fn a_chosen_video_frame_still_decoding_is_not_its_full_render() {
             screenshot: None,
         },
     );
+    // At match-input resolution, so the clip's 320 x 240 frames render quickly.
+    let mut quick = Preset::new("a520");
+    quick.readout.resolution = Resolution::MatchInput;
+    let path = scratch().join("quick.toml");
+    std::fs::write(&path, presets::to_toml(&quick).expect("serialises")).expect("written");
+    app.command(&ctx, Command::Preset(path));
     until(
         &ctx,
         &mut app,
