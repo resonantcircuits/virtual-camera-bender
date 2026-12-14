@@ -44,7 +44,20 @@ running simulators, one for reduced previews while a control is dragged and one 
 full renders on release, and drains its queue to the newest job, so the latest
 change wins and stale replies are dropped. A new preset or scene size reaches a
 running simulator through `Simulator::set_preset` and `set_scene_size`, so the
-camera's analog memory carries from one render to the next.
+camera's analog memory carries from one render to the next. Every job carries its
+frame's time into the video (0 for a still), and the worker calls
+`Simulator::drift_to` with it before the frame, so play, the scrubber and a paused
+frame's previews hold the knobs where `vcb render-video` holds them (section 11); the
+reply says where they were held, which the drift panel lists. The gallery's
+thumbnails wait in a background lane behind every render, each frame 0 of a fresh
+simulator, keyed by the preset file or, for the lab's rolled candidates, by the
+candidate, a preset that exists only in memory. The lab is a mode of the gallery
+overlay: a batch of new cameras rolled through `vcb_app::roll`, the one module that
+turns a roll request into a preset, so applying a candidate is a roll (Back returns
+to the preset before) and keeping one writes an ordinary preset file under its rolled
+name, never over another file. A video export runs on its own thread through
+`export::Take`, a simulator from power-on whose knobs move frame by frame at
+`index / fps`, the loop of `vcb render-video`.
 
 ## 3. The signal chain
 
@@ -1321,9 +1334,17 @@ is open and what the light passes through); where the compressed buffer sits
 firmware, `[isp]` and the JPEG quality. `Ranges::drift()` holds the ranges of the
 `[drift]` section's three fields, outside the twelve sections, since drift belongs to
 no stage of the camera: `wander_frac` 0 to 1 (clean 0.05, destroyed 0.5), `speed_hz`
-0.01 to 10 Hz on a logarithmic knob and `jog_hz` 0 to 10 Hz, also logarithmic. The
-roller does not roll drift: its sections and families are the camera's stages, and a
-roll for a video is stage 23f's.
+0.01 to 10 Hz on a logarithmic knob and `jog_hz` 0 to 10 Hz, also logarithmic. Drift
+is no section of the roller, whose sections and families are the camera's stages;
+`random::roll_drift(seed, band)` rolls a `[drift]` section on its own, from a stream of
+its own at the latent severity a camera of the same seed and band takes, so the app
+gives a new camera rolled for a video its hands without changing any roll. The wander
+follows the severity along its range, jittered, as a bend's strength does; the speed
+sets the motion's kind and is drawn anywhere between its ends; jogs, which turn a bend
+into another at once, come in a minority of rolls (a chance of 0.1 at severity 0 to
+0.5 at 1) and then at most half way along their range's curve, about one every seven
+seconds. Values have two significant digits. These first values are stage 23f's to
+tune (`random/tuning.rs`).
 
 ## 11. The bender's hands
 
@@ -1334,8 +1355,11 @@ hands once, with the camera's range table; `Hands::at(time_s)` returns the prese
 the hands hold it that many seconds into the take, an ordinary preset that validates
 and resolves whenever the preset does; `drift::drifted` is the one-call form. The
 simulator applies it through its kept reconfiguration (`Simulator::drift_to`, section
-5), `vcb render-video` before every frame at `index / fps` of the output, and the app's
-play and export will in stage 23d. `vcb render` and every still ignore it.
+5), `vcb render-video` before every frame at `index / fps` of the output, and the app
+before every render of a video frame at the frame's `index / fps` from the clip's start
+(play, the scrubber, a paused frame's previews) and its video export before every frame
+from the export's first frame, as `vcb render-video --start` counts. `vcb render`, every
+still and the gallery's thumbnails, each a first frame, ignore it.
 
 **What moves.** The range table decides (section 10): knobs wander, switches,
 selectors and probes jog, the rest holds still. Only what the preset sets moves: a

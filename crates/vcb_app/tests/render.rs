@@ -36,6 +36,7 @@ fn hpf_job(preview: bool) -> Job {
         preset,
         preview,
         power_cycle: 0,
+        time_s: 0.0,
     }
 }
 

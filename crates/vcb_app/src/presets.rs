@@ -232,6 +232,64 @@ pub fn save_preset(path: &Path, preset: &Preset) -> Result<()> {
     fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))
 }
 
+/// Most files one stem may take in a folder before [`keep`] gives up.
+///
+/// A suffix `-2`, `-3` and so on keeps a kept preset from overwriting another of the
+/// same name, as `vcb roll` does; past this many the folder is taken to be full of them.
+pub const MAX_SUFFIX: u32 = 1000;
+
+/// Writes `preset` into `dir` as `<stem>.toml`, or under the next free suffix; returns the file.
+///
+/// A file of the name that holds another preset is never overwritten: the stem takes
+/// `-2`, `-3` and on until a name is free. A file that already holds this preset's
+/// text is the same preset kept before; it is returned as it is. The folder is made if
+/// it does not exist.
+///
+/// # Errors
+///
+/// Fails if the preset cannot be serialised, the folder cannot be made or read, a file
+/// cannot be written, or [`MAX_SUFFIX`] names are taken.
+pub fn keep(dir: &Path, stem: &str, preset: &Preset) -> Result<PathBuf> {
+    let text = to_toml(preset)?;
+    fs::create_dir_all(dir).with_context(|| format!("cannot make {}", dir.display()))?;
+    for suffix in 1..=MAX_SUFFIX {
+        let name = if suffix == 1 {
+            format!("{stem}.toml")
+        } else {
+            format!("{stem}-{suffix}.toml")
+        };
+        let path = dir.join(name);
+        match fs::read_to_string(&path) {
+            Ok(existing) if existing == text => return Ok(path),
+            Ok(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot read {}", path.display()));
+            }
+        }
+        // `create_new` never replaces a file that appeared since the check.
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                io::Write::write_all(&mut file, text.as_bytes())
+                    .with_context(|| format!("cannot write {}", path.display()))?;
+                return Ok(path);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot write {}", path.display()));
+            }
+        }
+    }
+    bail!(
+        "{} already holds {MAX_SUFFIX} presets named {stem}; tidy the folder",
+        dir.display()
+    )
+}
+
 /// Asks for a preset file to open.
 #[must_use]
 pub fn pick_open() -> Option<PathBuf> {

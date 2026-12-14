@@ -13,11 +13,19 @@
 //! the render worker, behind the renders, and applies the preset picked in it as the
 //! preset picker does.
 //!
-//! Rolls come from the Randomize bar (a new camera, a family, the band, the seed) and
-//! from the dice of the blocks; [`crate::roll`] makes the preset, which the app applies
-//! as it applies a picked one, keeping the preset it replaces for Back. Presets picked,
-//! loaded and reset go through the same history. [`App::command`] asks for the same
-//! things from outside the window, for the offscreen screenshots and the tests.
+//! Rolls come from the Randomize bar (a new camera, a family, the band, the seed), from
+//! the dice of the blocks and of the drift panel, and from the gallery's lab, whose
+//! candidates are rolls made ahead; [`crate::roll`] makes the preset, which the app
+//! applies as it applies a picked one, keeping the preset it replaces for Back. While a
+//! video is loaded a new camera takes the bender's hands too. Presets picked, loaded
+//! and reset go through the same history. [`App::command`] asks for the same things
+//! from outside the window, for the offscreen screenshots and the tests.
+//!
+//! Every render of a video frame carries the frame's time, so the render worker moves
+//! the knobs to where the preset's `[drift]` holds them then: play, the scrubber and a
+//! paused frame's previews show the knobs as `vcb render-video` moves them, and the
+//! video export moves them frame by frame as it does. The drift panel lists what the
+//! hands moved for the frame on screen.
 //!
 //! Replies from the worker threads are taken in by `App::logic`, which eframe runs
 //! before every ui pass and also while the window is hidden and no ui pass runs, so a
@@ -36,12 +44,15 @@ use vcb_core::random::{Band, Family, Ranges};
 use vcb_core::{Camera, Frame, Preset, Timing};
 
 use crate::export::{self, Choice, Dialog, Export, Outcome};
-use crate::gallery::{Gallery, Pick};
+use crate::gallery::{Gallery, LabAct, Mode, Pick};
 use crate::io::{self, Source, Task};
+use crate::panels::drift::{Moved, Take};
 use crate::panels::{self, Ask, Bench, Block, Drawn, Edit, PanelId, Panels, Target};
 use crate::presets::{self, Current, Entry};
-use crate::render::{self, Answer, Generations, Job, Renderer, Reply, Request as Render, Worker};
-use crate::roll::{self, History, Last, Request, Scope, Step};
+use crate::render::{
+    self, Answer, Generations, Hold, Job, Renderer, Reply, Request as Render, Worker,
+};
+use crate::roll::{self, History, Last, Request, Scope, Step, band_title, family_title};
 use crate::shortcuts::{self, Action};
 use crate::theme;
 use crate::video::{self, Clip, Decoded, FrameCache, Next, PlayStream, VideoFrame};
@@ -52,6 +63,16 @@ pub const SETTLE: Duration = Duration::from_millis(150);
 
 /// Width the toolbar keeps for its view buttons, Fit and 1:1, on the right, in points.
 const VIEW_BUTTONS: f32 = theme::GRID * 12.0;
+
+/// Narrowest the toolbar's description of the preset may be before it is left out, in points.
+const DESCRIPTION_MIN: f32 = theme::GRID * 6.0;
+
+/// Window width below which the toolbar leaves out the pickers' "Camera" and "Preset" labels, in points.
+///
+/// At the window's narrowest, 1000 points, the buttons, the pickers and Gallery with
+/// their labels leave no room for Fit and 1:1; without the labels they fit, and the
+/// pickers' hover texts name them.
+const LABELLED_TOOLBAR: f32 = theme::GRID * 140.0;
 
 /// Width of the inspector when the window opens, in points.
 const INSPECTOR_WIDTH: f32 = 408.0;
@@ -79,6 +100,10 @@ struct Shown {
     frame: Arc<Frame>,
     sensor: [u32; 2],
     elapsed: Duration,
+    /// Where the preset's hands held the knobs, if its `[drift]` moves anything.
+    hold: Option<Hold>,
+    /// The values the hands moved for the frame, for the drift panel.
+    moved: Vec<Moved>,
 }
 
 /// The source file and its texture.
@@ -230,6 +255,14 @@ pub enum Command {
     Back,
     /// Returns to the preset "Back" left.
     Forward,
+    /// Does something in the gallery's lab: opens it, rolls a batch, applies, keeps or discards.
+    Lab(LabAct),
+    /// Chooses a frame of the video and renders it, as the scrubber does.
+    Frame(u64),
+    /// Starts or stops playing the video, as the play button does.
+    Play,
+    /// Rolls the bender's hands with this seed at the current band, as the drift panel's die does.
+    Hands(u64),
 }
 
 /// What the app starts with: the first file, the camera and preset folders, the screenshot switch.
@@ -562,12 +595,20 @@ impl App {
                 if !reply.preview {
                     self.running = Some(output.index + 1);
                 }
+                let moved = match (&output.hold, &self.ranges) {
+                    (Some(hold), Some(ranges)) => {
+                        panels::drift::moved(&hold.set, &hold.held, ranges)
+                    }
+                    _ => Vec::new(),
+                };
                 self.shown = Some(Shown {
                     generation: reply.generation,
                     preview: reply.preview,
                     frame: output.frame,
                     sensor: output.sensor,
                     elapsed: output.elapsed,
+                    hold: output.hold,
+                    moved,
                 });
                 if latest && !reply.preview {
                     self.write_pending(ctx);
@@ -630,6 +671,7 @@ impl App {
             preset: self.preset.clone(),
             preview,
             power_cycle: self.power_cycle,
+            time_s: self.frame_time(),
         };
         if !worker.submit(Render::Render(job)) {
             self.message = Message::error("the renderer stopped; restart the app");
@@ -652,6 +694,33 @@ impl App {
         } else {
             ctx.request_repaint_after(SETTLE.saturating_sub(waited));
         }
+    }
+
+    /// The chosen video frame's time into the clip in seconds, where the hands hold the knobs; 0 for a still.
+    fn frame_time(&self) -> f64 {
+        self.video
+            .as_ref()
+            .map_or(0.0, |video| video.clip.time_s(video.index))
+    }
+
+    /// The chosen video frame, or the last one played; `None` for a still.
+    #[must_use]
+    pub fn frame_index(&self) -> Option<u64> {
+        self.video.as_ref().map(|video| video.index)
+    }
+
+    /// Whether a video is playing.
+    #[must_use]
+    pub fn is_playing(&self) -> bool {
+        self.video
+            .as_ref()
+            .is_some_and(|video| video.play.is_some())
+    }
+
+    /// Where the preset's hands held the knobs for the frame on screen, if its `[drift]` moves anything.
+    #[must_use]
+    pub fn hold(&self) -> Option<&Hold> {
+        self.shown.as_ref().and_then(|shown| shown.hold.as_ref())
     }
 
     /// Whether the frame on screen is the full render of the current preset.
@@ -682,6 +751,21 @@ impl App {
             Command::Reset(block) => self.reset_block(block),
             Command::Back => self.back(),
             Command::Forward => self.forward(),
+            Command::Lab(act) => self.lab(ctx, act),
+            Command::Frame(index) => {
+                self.stop_play();
+                self.choose_frame(index);
+            }
+            Command::Play => self.toggle_play(ctx),
+            Command::Hands(seed) => {
+                let request = Request {
+                    scope: Scope::Hands,
+                    band: self.band,
+                    seed,
+                    hands: false,
+                };
+                self.roll_from(request, self.snapshot());
+            }
         }
         if self.preset != before {
             self.refresh_timing();
@@ -839,6 +923,7 @@ impl App {
             scope,
             band: self.band,
             seed: roll::fresh_seed(previous),
+            hands: self.video.is_some(),
         };
         self.roll_from(request, self.snapshot());
     }
@@ -852,6 +937,7 @@ impl App {
                 scope: Scope::Camera,
                 band: self.band,
                 seed,
+                hands: self.video.is_some(),
             };
             self.roll_from(request, self.snapshot());
         }
@@ -866,9 +952,10 @@ impl App {
             return;
         };
         let rolled = roll::roll(&from.preset, &camera, &request);
-        let current = match request.scope {
-            Scope::Camera => Current::rolled(roll::stem(&rolled, request.seed)),
-            Scope::Family(_) | Scope::Block(_) => from.current.clone(),
+        let current = if request.is_camera() {
+            Current::rolled(roll::stem(&rolled, request.seed))
+        } else {
+            from.current.clone()
         };
         self.history.push(self.snapshot());
         self.restore(Step {
@@ -888,6 +975,143 @@ impl App {
             self.history.push(self.snapshot());
             self.preset = preset;
         }
+    }
+
+    /// Takes the hands off the knobs and returns the drift panel to its fresh values.
+    fn reset_hands(&mut self) {
+        let mut preset = self.preset.clone();
+        self.panels.reset_hands(&mut preset);
+        if preset != self.preset {
+            self.history.push(self.snapshot());
+            self.preset = preset;
+        }
+    }
+
+    /// Carries out `act` in the gallery's lab, as its controls and keys do.
+    ///
+    /// A roll replaces the batch with candidates rolled from the preset under edit at
+    /// the current band, with the bender's hands while a video is loaded; applying a
+    /// candidate goes through [`App::roll_from`], as a roll, and closes the gallery;
+    /// keeping one writes it to the preset folder and lists the folder again.
+    fn lab(&mut self, ctx: &egui::Context, act: LabAct) {
+        let place = |gallery: &Gallery, place: usize| {
+            gallery
+                .shown_candidates()
+                .get(place)
+                .map(|candidate| (*candidate).clone())
+        };
+        match act {
+            LabAct::Open => {
+                if !self.gallery.is_open() {
+                    self.toggle_gallery(ctx);
+                }
+                self.gallery.set_mode(Mode::Lab);
+            }
+            LabAct::Roll { family, seed } => {
+                let Some(camera) = self.camera.clone() else {
+                    return;
+                };
+                self.gallery.set_family(family);
+                let previous = self
+                    .gallery
+                    .candidates()
+                    .first()
+                    .map_or(self.roll_seed, |candidate| candidate.request.seed);
+                let seed = seed.unwrap_or_else(|| roll::fresh_seed(previous));
+                let first = Request {
+                    scope: family.map_or(Scope::Camera, Scope::FamilyCamera),
+                    band: self.band,
+                    seed,
+                    hands: self.video.is_some(),
+                };
+                self.gallery.roll(&self.snapshot(), &camera, first);
+                let count = self.gallery.candidates().len() as u64;
+                self.message = Message::info(format!(
+                    "Rolled {count} candidates, each {}, {}, seeds {seed} to {}",
+                    first.scope.noun(),
+                    self.band,
+                    seed + count.saturating_sub(1)
+                ));
+            }
+            LabAct::Apply(at) => {
+                let Some(candidate) = place(&self.gallery, at) else {
+                    return;
+                };
+                self.roll_from(candidate.request, candidate.from.clone());
+                if let Some(path) = candidate.kept.filter(|path| path.exists()) {
+                    self.current = Current {
+                        name: stem(&path),
+                        path: Some(path),
+                        saved: Some(self.preset.clone()),
+                    };
+                }
+                self.gallery.close(ctx);
+            }
+            LabAct::Keep(at) => {
+                if let Some(candidate) = place(&self.gallery, at) {
+                    self.keep(&[candidate.id]);
+                }
+            }
+            LabAct::KeepAll => {
+                let ids: Vec<u64> = self
+                    .gallery
+                    .shown_candidates()
+                    .iter()
+                    .filter(|candidate| candidate.kept.is_none())
+                    .map(|candidate| candidate.id)
+                    .collect();
+                self.keep(&ids);
+            }
+            LabAct::Discard(at) => {
+                if let Some(candidate) = place(&self.gallery, at) {
+                    self.gallery.discard(candidate.id);
+                }
+            }
+            LabAct::DiscardRest => {
+                let ids: Vec<u64> = self
+                    .gallery
+                    .shown_candidates()
+                    .iter()
+                    .filter(|candidate| candidate.kept.is_none())
+                    .map(|candidate| candidate.id)
+                    .collect();
+                for id in ids {
+                    self.gallery.discard(id);
+                }
+            }
+        }
+    }
+
+    /// Keeps the lab's candidates `ids` as preset files and lists the preset folder again.
+    fn keep(&mut self, ids: &[u64]) {
+        let mut kept = Vec::with_capacity(ids.len());
+        for &id in ids {
+            match self.gallery.keep(id, &self.presets_dir) {
+                Ok(path) => kept.push(path),
+                Err(error) => {
+                    self.message = Message::error(format!("{error:#}"));
+                    self.rediscover_presets();
+                    return;
+                }
+            }
+        }
+        self.message = match kept.as_slice() {
+            [] => return,
+            [path] => Message::info(format!(
+                "Kept {} in {}",
+                path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned()
+                ),
+                self.presets_dir.display()
+            )),
+            paths => Message::info(format!(
+                "Kept {} presets in {}",
+                paths.len(),
+                self.presets_dir.display()
+            )),
+        };
+        self.rediscover_presets();
     }
 
     /// Returns to the preset before the last roll, reset or preset change.
@@ -989,12 +1213,13 @@ impl App {
             .open(&self.presets, &self.preset.camera, &self.current.name);
     }
 
-    /// Acts on what the user did in the gallery: closes it, or applies a preset and closes it.
+    /// Acts on what the user did in the gallery: closes it, applies a preset and closes it, or acts in the lab.
     fn gallery_pick(&mut self, ctx: &egui::Context, pick: Pick) {
         match pick {
             Pick::Stay => return,
             Pick::Close => {}
             Pick::Apply(entry) => self.pick_shipped_preset(&entry),
+            Pick::Lab(act) => return self.lab(ctx, act),
         }
         self.gallery.close(ctx);
     }
@@ -1180,6 +1405,7 @@ impl App {
                     preset: self.preset.clone(),
                     preview: true,
                     power_cycle: self.power_cycle,
+                    time_s: video.clip.time_s(index),
                 };
                 if worker.submit(Render::Render(job)) {
                     play.in_flight = Some((generation, index));
@@ -1439,7 +1665,10 @@ impl App {
     }
 
     fn pickers(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("Camera").color(theme::TEXT_WEAK));
+        let labelled = ui.ctx().content_rect().width() >= LABELLED_TOOLBAR;
+        if labelled {
+            ui.label(RichText::new("Camera").color(theme::TEXT_WEAK));
+        }
         let mut camera_choice = None;
         ComboBox::from_id_salt("camera")
             .selected_text(self.preset.camera.clone())
@@ -1453,14 +1682,18 @@ impl App {
                         camera_choice = Some(entry.name.clone());
                     }
                 }
-            });
+            })
+            .response
+            .on_hover_text("The camera the preset names");
         if let Some(name) = camera_choice
             && name != self.preset.camera
         {
             self.select_camera(&name);
         }
 
-        ui.label(RichText::new("Preset").color(theme::TEXT_WEAK));
+        if labelled {
+            ui.label(RichText::new("Preset").color(theme::TEXT_WEAK));
+        }
         let state = self.current.state(&self.preset);
         let mut preset_choice = None;
         let shown = format!("{}{state}", self.current.name);
@@ -1510,9 +1743,14 @@ impl App {
             let ctx = ui.ctx().clone();
             self.toggle_gallery(&ctx);
         }
-        if let Some(description) = &self.preset.description {
-            // The rest of the row, less the view buttons on the right.
-            let width = (ui.available_width() - VIEW_BUTTONS).max(0.0);
+        // The rest of the row, less the view buttons on the right.
+        let width = ui.available_width() - VIEW_BUTTONS;
+        if let Some(description) = self
+            .preset
+            .description
+            .as_ref()
+            .filter(|_| width >= DESCRIPTION_MIN)
+        {
             let height = ui.spacing().interact_size.y;
             ui.allocate_ui_with_layout(
                 egui::vec2(width, height),
@@ -1545,12 +1783,22 @@ impl App {
                 }
             }
             ui.separator();
+            let video = self.video.is_some();
+            let hands = if video {
+                "; with a video loaded, the bender's hands too, from the same seed and band"
+            } else {
+                ""
+            };
             let camera = ui
                 .add_enabled(can_roll, egui::Button::new("New camera"))
                 .on_hover_text(format!(
-                    "Roll a whole new camera at the {band} severity: a story of what the bender did, its circuits with their values and a name; the readout and the scene stay as set ({})",
+                    "Roll a whole new camera at the {band} severity: a story of what the bender did, its circuits with their values and a name; the readout and the scene stay as set{hands} ({})",
                     Action::NewCamera.label()
                 ));
+            if video {
+                ui.label(RichText::new("+ hands").small().color(theme::ACCENT))
+                    .on_hover_text("With a video loaded, New camera and the lab's candidates also roll the bender's hands, [drift], from the camera's seed and band; the Drift panel at the end of the inspector shows them. With a still they roll none, since a still shows no hands.");
+            }
             if camera.clicked() {
                 self.roll(Scope::Camera);
             }
@@ -1883,6 +2131,19 @@ impl App {
                     ui.scroll_to_cursor(Some(Align::TOP));
                 }
                 edit |= self.panels.rail.show(ui, bench, &base);
+                ui.add_space(theme::GRID);
+                ui.separator();
+                ui.add_space(theme::GRID);
+                let take = Take {
+                    video: self.video.is_some(),
+                    hold: self.shown.as_ref().and_then(|shown| {
+                        shown
+                            .hold
+                            .as_ref()
+                            .map(|hold| (hold.time_s, shown.moved.as_slice()))
+                    }),
+                };
+                edit |= self.panels.drift.show(ui, bench, &take);
                 ui.add_space(theme::GRID * 2.0);
             });
         self.knobs = bench.take_drawn();
@@ -1898,7 +2159,8 @@ impl App {
                 .as_ref()
                 .and(self.content_size())
                 .map(|size| size.x / size.y.max(1.0));
-            let pick = self.gallery.show(ui, aspect);
+            let hands = self.video.is_some();
+            let pick = self.gallery.show(ui, aspect, &mut self.band, hands);
             self.gallery_pick(&ctx, pick);
             drop_overlay(ui, rect);
             return;
@@ -2066,6 +2328,8 @@ impl eframe::App for App {
         match asked {
             Some(Ask::Roll(block)) => self.roll(Scope::Block(block)),
             Some(Ask::Reset(block)) => self.reset_block(block),
+            Some(Ask::RollHands) => self.roll(Scope::Hands),
+            Some(Ask::ResetHands) => self.reset_hands(),
             None => {}
         }
         if edit.power_cycle {
@@ -2092,16 +2356,6 @@ impl eframe::App for App {
     }
 }
 
-/// The name of a severity band on the Randomize bar.
-fn band_title(band: Band) -> &'static str {
-    match band {
-        Band::Gentle => "Gentle",
-        Band::Broken => "Broken",
-        Band::Wrecked => "Wrecked",
-        Band::Explore => "Explore",
-    }
-}
-
 /// What a severity band rolls, for its hover text.
 fn band_hover(band: Band) -> String {
     let [low, high] = band.span();
@@ -2114,21 +2368,6 @@ fn band_hover(band: Band) -> String {
     format!(
         "Rolls make {what}: one severity from {low} to {high} sets every value of the roll, the dice's too"
     )
-}
-
-/// The name of a family on the Randomize bar.
-fn family_title(family: Family) -> &'static str {
-    match family {
-        Family::Optics => "Optics",
-        Family::Sensor => "Sensor",
-        Family::Readout => "Readout",
-        Family::Afe => "AFE",
-        Family::Bus => "Bus",
-        Family::Clock => "Clock",
-        Family::Power => "Power",
-        Family::Memory => "Memory",
-        Family::Processor => "Processor",
-    }
 }
 
 /// Draws one inspector panel, scrolled into view if `target` asks for it, and a separator.

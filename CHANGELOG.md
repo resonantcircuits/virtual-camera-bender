@@ -5,6 +5,66 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Stage 23d
+
+The lab, a batch of rolled cameras in the gallery, and the bender's hands in the app.
+
+#### Added
+
+- The gallery's lab, a second grid of the overlay beside the presets (the *Lab* tab, or
+  L): its row picks the severity (the Randomize bar's) and *Every family* or one
+  family, and *Roll* (R) fills the grid with a batch of new cameras, each the next seed
+  after the first, rolled through `vcb_app::roll` from the preset under edit (its
+  readout and scene kept, as *New camera* keeps them). A batch is as many tiles as the
+  grid shows without scrolling, at least 4 and at most 16: six landscape or eight
+  portrait tiles at the opening size, six before the grid is first drawn. A tile shows
+  the candidate's first frame from power-on, rendered as a preset's thumbnail behind
+  every render, its rolled name and description. A click or Enter applies a candidate
+  through the roll path (Back returns, it counts as unsaved; a kept one opens as its
+  file); *Keep* (K) writes it to the preset folder under its rolled file stem, taking
+  `-2`, `-3` and on when the name holds another preset, never overwriting, and marks
+  the tile; × (Delete) discards it; *Keep all* and *Discard the rest* act on the
+  batch. The batch survives closing the gallery, which opens again in the mode it was
+  closed in; the filter and the arrows work as in the presets' grid.
+- A Drift panel at the end of the inspector for `[drift]`: a switch, *Wander* (percent
+  of a knob's working span), *Speed* and *Jogs*, read from the core's drift ranges, a
+  line saying what they do, a die that rolls the hands alone and a reset. With a still
+  loaded it is dimmed with a hint; with a video it lists the values the hands moved for
+  the frame on screen beside the preset's, which the panels above keep showing.
+- Play, the scrubber, a paused frame's previews and the video export move the knobs
+  with the core's `Simulator::drift_to` at each frame's `index / fps`: a render job
+  carries its frame's time and its reply where the knobs were held (`render::Hold`);
+  the export renders through `export::Take`, `vcb render-video`'s loop.
+- `random::roll_drift(seed, band)` in the core: a `[drift]` section rolled at the
+  latent severity of a camera of the same seed and band, from a stream of its own, so
+  no existing roll changes. The wander follows the severity, the speed is drawn
+  between its ends, jogs come in a minority of rolls and at most about one every seven
+  seconds (`random/tuning.rs`, for stage 23f to tune).
+- *New camera* on a video, and the lab's candidates on a video, take the bender's hands
+  from the camera's seed and band (`roll::Request::hands`); a "+ hands" label beside
+  the button and the status line say so. `roll::Scope` gains `FamilyCamera` (a new
+  camera of one family, for the lab) and `Hands` (the drift panel's die).
+- `presets::keep`, which writes a preset under the next free name.
+- `App::command` takes the lab (`Command::Lab`), a video frame, play and a roll of the
+  hands; the offscreen screenshot takes `--lab`, `--lab-roll`, `--keep`, `--discard`,
+  `--apply`, `--frame`, `--hands` and `--panel drift`.
+- Tests: `lab` (a batch fills the grid in grid order and stays cached, a candidate's
+  thumbnail is a background job keyed by the candidate and the first frame of a fresh
+  camera, apply and Back, keep, a name clash, discard, keep all and discard the rest,
+  the keys and the filter), `drift` in the app (the panel's round trip, its die, a still,
+  play and the scrubber holding the knobs alike at each frame and where the core's
+  hands hold them, the export's frames and file equal to `vcb render-video`'s loop,
+  hands on a video's new cameras and candidates), and three roller tests in the core.
+  The app's knob walk covers the drift knobs.
+
+#### Changed
+
+- At the window's narrowest the toolbar leaves out the pickers' "Camera" and "Preset"
+  labels and the preset's description, so *Fit* and *1:1* no longer overlap *Gallery*.
+- A gallery thumbnail names what it shows with `render::Subject` (a file or a lab
+  candidate) instead of a preset entry; `render::Job` carries `time_s`.
+- No golden changes.
+
 ### Stage 23c
 
 The randomizer in the app: a Randomize bar, a die on every bend block, Back, and every

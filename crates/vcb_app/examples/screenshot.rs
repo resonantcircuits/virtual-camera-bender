@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use vcb_app::app::{Command, Setup};
+use vcb_app::gallery::LabAct;
 use vcb_app::offscreen::{self, Shot};
 use vcb_app::panels::{Block, PanelId, Target};
 use vcb_app::presets;
@@ -27,11 +28,21 @@ window or logged-in session is needed.
 options:
   --preset PATH       apply a preset file, as the preset picker does
   --panel NAME        scroll the inspector to a panel: scene, optics, sensor, readout,
-                      clocks, afe, bus, clock, processor, jpeg, memory, power
+                      clocks, afe, bus, clock, processor, jpeg, memory, power, drift
   --block NAME        scroll the inspector to a block's header: filter, lens, sensor,
                       damage, leak, clocks, afe, reset, serial, bus, clock, processor,
                       memory, rail
   --gallery           open the gallery over the viewport
+  --lab               open the gallery's lab
+  --lab-roll WHAT[:SEED]
+                      roll a batch in the lab at the band set: all, or a family's new
+                      cameras; the first candidate takes SEED, else a fresh seed
+  --keep N            keep the lab's candidate N (from 1, in grid order) in the
+                      preset folder; use --presets with a scratch copy
+  --discard N         discard the lab's candidate N
+  --apply N           apply the lab's candidate N, as a click does
+  --frame N           choose frame N of the video (from 0), as the scrubber does
+  --hands SEED        roll the bender's hands with SEED, as the drift panel's die does
   --band NAME         the Randomize bar's band: gentle, broken (default), wrecked, explore
   --roll WHAT         roll as the Randomize bar or a dice does: camera, a family (optics,
                       sensor, readout, afe, bus, clock, power, memory, processor) or
@@ -56,6 +67,41 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The place in the lab's grid of the candidate numbered `text` on the command line, from 1.
+fn place(text: &str) -> Result<usize> {
+    let number: usize = text.parse().context("a candidate's number")?;
+    number
+        .checked_sub(1)
+        .ok_or_else(|| anyhow!("candidates are numbered from 1"))
+}
+
+/// The commands of an option about the lab or the video, `option` with its value `given`.
+fn lab_or_video(option: &str, given: &str) -> Result<Vec<Command>> {
+    Ok(match option {
+        "--lab-roll" => {
+            let (what, seed) = match given.split_once(':') {
+                Some((what, seed)) => (what, Some(seed.parse().context("--lab-roll's seed")?)),
+                None => (given, None),
+            };
+            let family = if what == "all" {
+                None
+            } else {
+                Some(what.parse::<Family>()?)
+            };
+            vec![
+                Command::Lab(LabAct::Open),
+                Command::Lab(LabAct::Roll { family, seed }),
+            ]
+        }
+        "--keep" => vec![Command::Lab(LabAct::Keep(place(given)?))],
+        "--discard" => vec![Command::Lab(LabAct::Discard(place(given)?))],
+        "--apply" => vec![Command::Lab(LabAct::Apply(place(given)?))],
+        "--frame" => vec![Command::Frame(given.parse().context("--frame")?)],
+        "--hands" => vec![Command::Hands(given.parse().context("--hands")?)],
+        other => bail!("{other} is not an option of the lab or the video"),
+    })
 }
 
 /// The block called `name` on the command line.
@@ -98,6 +144,11 @@ fn run() -> Result<()> {
                 shot.commands.push(Command::Reveal(Target::Block(block)));
             }
             "--gallery" => shot.commands.push(Command::Gallery),
+            "--lab" => shot.commands.push(Command::Lab(LabAct::Open)),
+            "--lab-roll" | "--keep" | "--discard" | "--apply" | "--frame" | "--hands" => {
+                let given = value(&arg)?;
+                shot.commands.extend(lab_or_video(&arg, &given)?);
+            }
             "--band" => {
                 let name = value("--band")?;
                 let band: Band = name.parse()?;

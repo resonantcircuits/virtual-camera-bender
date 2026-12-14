@@ -117,7 +117,11 @@ between renders until "Reset circuit". Videos get a scrubber, frame steps and pl
 through the preview camera, and "Export video…" renders a clip to H.264 or ProRes in
 the background. A Randomize bar rolls a new camera or one family of bends at a chosen
 severity, a die on every bend block rolls that block alone, and Back returns to the
-preset before a roll. `docs/USER-GUIDE.md` explains every control and the shortcuts.
+preset before a roll. The gallery (G) shows every preset rendered on the image, and its
+lab a batch of rolled cameras to apply, keep as preset files or discard. A Drift panel
+sets the bender's hands on the knobs during a video, which play, the scrubber and the
+export move as `vcb render-video` does. `docs/USER-GUIDE.md` explains every control and
+the shortcuts.
 
 ### Development notes
 
@@ -133,7 +137,10 @@ It waits for the full render (and the gallery's thumbnails) before it draws. Opt
 set the window's `--size` and `--scale`, scroll the inspector to a `--panel` or a
 `--block`, open the `--gallery`, roll (`--band wrecked --seed 42` rolls a new camera
 from a seed, `--roll camera|<family>|block:<name>` with a fresh one), `--reset` a block,
-go `--back`, and rest the `--pointer` at a point to show a tooltip; `--help` lists them.
+go `--back`, fill the gallery's lab (`--lab-roll all:42`, or a family) and `--keep`,
+`--discard` or `--apply` a candidate by its number (keep into a scratch copy named with
+`--presets`), choose a video's `--frame`, roll the bender's `--hands`, and rest the
+`--pointer` at a point to show a tooltip; `--help` lists them.
 `VCB_APP_SCREENSHOT=<png> cargo run --release -p vcb_app -- <file>` saves the real
 window instead, which paints only while the display is on and the session unlocked.
 
@@ -240,7 +247,10 @@ the compressed JPEG buffer in the bent SDRAM, with eleven presets. Milestone 5 a
 app's preset gallery and seven presets after the legacy gallery's physics presets.
 Stage 22 adds a preset's JPEG quality, the processor's mosaic phase, the lens's lateral
 colour with a decentred element and CCD column and cluster defects, with their controls
-and three presets. A GPU path and more cameras are later milestones.
+and three presets. Milestone 6 adds the roller of random presets: `vcb roll`, the app's
+Randomize bar, dice and the gallery's lab, and the bender's hands on the knobs during a
+video (`[drift]`), in the core, the command line and the app; tuning its feel is next.
+A GPU path and more cameras are later milestones.
 
 ## Legacy version
 

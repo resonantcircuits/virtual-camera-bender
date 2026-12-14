@@ -3,7 +3,11 @@
 //! [`Export::start`] runs, on its own thread, what `vcb render-video` runs: a
 //! [`VideoReader`] over the chosen window of the clip, a [`Simulator`] built for the
 //! source size and powered on at the first frame, and a [`VideoWriter`] at the
-//! source's frame rate, with frames cropped to the even size the encoders need. The
+//! source's frame rate, with frames cropped to the even size the encoders need. Before
+//! each frame the preset's `[drift]` moves the knobs to where the bender's hands hold
+//! them at the frame's time, `index / fps` from the first frame written, as `vcb
+//! render-video` does ([`Take`]), so the export holds the bytes the command line writes
+//! for the same window, preset and camera. The
 //! UI reads the progress (frames done, the estimated total, the rate and the time
 //! left) whenever it draws, and can cancel; a cancelled export removes its unfinished
 //! file. [`Dialog`] is the form that collects the settings.
@@ -19,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use eframe::egui::{self, DragValue, Grid, RichText, TextEdit, Ui};
-use vcb_core::{Camera, Preset, Simulator, Timing};
+use vcb_core::{Camera, Frame, Preset, Scene, Simulator, Timing};
 use vcb_io::video::{Codec, ReadOptions, VideoReader, VideoWriter, WriteOptions, frame_to_even};
 
 use crate::panels;
@@ -240,15 +244,18 @@ fn run(settings: &Settings, shared: &Shared, notify: &impl Fn()) -> Result<Outco
             max_dimension: None,
         },
     )?;
-    let mut simulator = Simulator::builder((settings.camera.clone(), settings.preset.clone()))
-        .input_size(reader.width(), reader.height())
-        .build()
-        .context("cannot set up the camera for this video")?;
-    let timing = simulator.timing();
+    let fps = reader.info().fps;
+    let mut take = Take::new(
+        &settings.camera,
+        &settings.preset,
+        [reader.width(), reader.height()],
+        fps,
+    )?;
+    let timing = take.timing();
     let (width, height) = (timing.output_width & !1, timing.output_height & !1);
     let crop = (width, height) != (timing.output_width, timing.output_height);
     let options = WriteOptions {
-        fps: reader.info().fps,
+        fps,
         crf: settings.quality.crf(),
         codec: settings.codec,
     };
@@ -275,7 +282,7 @@ fn run(settings: &Settings, shared: &Shared, notify: &impl Fn()) -> Result<Outco
         let Some(scene) = reader.next_frame()? else {
             break;
         };
-        let frame = simulator.frame(&scene, index);
+        let frame = take.frame(&scene)?;
         if crop {
             writer.write_frame(&frame_to_even(frame))?;
         } else {
@@ -304,6 +311,58 @@ fn run(settings: &Settings, shared: &Shared, notify: &impl Fn()) -> Result<Outco
         frames: index,
         size: [width, height],
     })
+}
+
+/// A take of a clip: a simulator from power-on whose knobs the preset's hands move frame by frame.
+///
+/// Each [`frame`](Self::frame) is the next of the clip: frame `n` sits at `n / fps`
+/// seconds from the take's first frame, where [`Simulator::drift_to`] moves the knobs
+/// before the frame renders, as `vcb render-video` does with the output's frame rate.
+#[derive(Debug)]
+pub struct Take {
+    simulator: Simulator,
+    fps: f64,
+    index: u64,
+}
+
+impl Take {
+    /// Powers on `camera` with `preset` for frames of `size` arriving at `fps` frames a second.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the preset is invalid for the camera or the frame size.
+    pub fn new(camera: &Camera, preset: &Preset, size: [u32; 2], fps: f64) -> Result<Self> {
+        let simulator = Simulator::builder((camera.clone(), preset.clone()))
+            .input_size(size[0], size[1])
+            .build()
+            .context("cannot set up the camera for this video")?;
+        Ok(Self {
+            simulator,
+            fps,
+            index: 0,
+        })
+    }
+
+    /// The readout timing of the take's frames.
+    #[must_use]
+    pub fn timing(&self) -> &Timing {
+        self.simulator.timing()
+    }
+
+    /// Renders the next frame of the take from `scene`, the knobs where the hands hold them.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the drifted preset cannot be applied, which a preset that built the
+    /// take does not do.
+    pub fn frame(&mut self, scene: &Scene) -> Result<&Frame> {
+        let index = self.index;
+        self.simulator
+            .drift_to(index as f64 / self.fps)
+            .with_context(|| format!("cannot move the knobs for frame {index}"))?;
+        self.index += 1;
+        Ok(self.simulator.frame(scene, index))
+    }
 }
 
 /// Refuses to write the output over the input, which ffmpeg would truncate while reading.

@@ -54,9 +54,9 @@ const FIRMWARE: &str = "a setting of the processor's firmware, which no hand rea
 
 /// The ranges of the `[drift]` section's fields: how far, how fast and how often the hands move.
 ///
-/// The roller does not roll drift yet; the app's drift knobs read these bounds.
-/// `wander_frac` follows the severity like a bend's strength; `speed_hz` sets the
-/// motion's kind rather than its damage.
+/// [`roll_drift`](crate::random::roll_drift) rolls a section within them and the app's
+/// drift knobs read their bounds. `wander_frac` follows the severity like a bend's
+/// strength; `speed_hz` sets the motion's kind rather than its damage.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DriftRanges {
     /// `[drift] wander_frac`, a fraction of each knob's working span.
@@ -1209,7 +1209,7 @@ fn radii(camera: &Camera, rows: &mut Rows<'_>, presets: [Option<f64>; 3]) {
 /// sample's pan; half of it sweeps a bend from barely there to nearly buried. Speeds run
 /// from a hand resting for minutes to a tremor; jogs from one in a long take to several
 /// a second.
-fn drift() -> DriftRanges {
+pub(crate) fn drift() -> DriftRanges {
     let Drift {
         wander_frac,
         speed_hz,

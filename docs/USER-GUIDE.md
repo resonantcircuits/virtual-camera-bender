@@ -379,7 +379,11 @@ circuits with their values, and a name, which shows in the preset picker as the 
 name it would be saved as (`a520-warped-box-96 (unsaved)`), with the preset's
 description beside the picker, starting with the name. It keeps the readout's mode,
 resolution, long edge and orientation and the scene's settings, which belong to your
-session rather than to the circuits; the noise seed is the roll's. The family buttons
+session rather than to the circuits; the noise seed is the roll's. With a video loaded,
+*New camera* also rolls the bender's hands for the take (a `[drift]` section, see
+"The bender's hands in a video") from the camera's seed and severity, and a small
+"+ hands" beside the button and the status line ("Rolled a new camera with the
+bender's hands") say so; with a still it rolls none, since a still shows no hands. The family buttons
 (*Optics*, *Sensor*, *Readout*, *AFE*, *Bus*, *Clock*, *Power*, *Memory*, *Processor*)
 roll one family's sections anew, one or two of them, and keep every other section and
 the seed; a rolled camera's description follows. The die beside a block's name rolls
@@ -429,6 +433,33 @@ contact's stale words, the servos settling), or one whose look hangs on where th
 seed's random draws land, may look different in the editor, where the camera keeps
 running, and at full size.
 
+### The lab
+
+The gallery has a second grid, the lab: rolled cameras to pick from by eye. Click
+*Lab* in the gallery's header, or press L, to switch between the presets and the lab.
+The lab's row picks the severity (the Randomize bar's, shared) and what the cameras are
+made of, *Every family* (a whole new camera, as *New camera* rolls it) or one family
+(a new camera with that family's sections alone, as `vcb roll --family` rolls it), and
+*Roll* (R) fills the grid with a batch of candidates, each the next seed after the
+first. A batch is as many tiles as the grid shows without scrolling: six landscape or
+eight portrait tiles at the window's opening size. Each candidate keeps your session's
+readout and scene, as *New camera* does, and with a video loaded takes the bender's
+hands too. Its tile shows the first frame from power-on, its rolled name and its
+description, filling in behind the renders of the preset you are editing, as the
+presets' tiles do.
+
+A click or Enter applies a candidate and closes the gallery: it is a roll, so the
+picker shows it as unsaved under its rolled name, *Back* returns to the preset before,
+and the bar's seed repeats it. *Keep* on a tile (K) saves the candidate to the preset
+folder as `<its name>.toml`, or `<its name>-2.toml` and on if that name holds another
+preset (nothing is ever overwritten); the tile is marked *kept* and the preset shows
+among the presets from then on. × on a tile (Delete or Backspace) discards it. *Keep
+all* keeps every candidate shown and *Discard the rest* takes away every one not kept.
+The batch stays until the next roll, while the gallery is closed too: G brings it back
+in the mode it was closed in, so you can look at one candidate in the editor and
+return to the others. The filter box, the arrows, Escape and G work as in the presets'
+grid; L, R, K and Delete act only while the filter box does not have the keyboard.
+
 ## Video
 
 The transport bar has previous and next frame (← and →), play (P), the scrubber
@@ -437,7 +468,11 @@ a preview of each frame, then the full render when you let go. Play runs every f
 in turn through the preview camera, as fast as it renders, and shows the frame rate
 it reaches; the circuit state evolves from frame to frame as while recording. Stop
 play to get the full render of that frame. The readout mode applies as in
-`vcb render-video`: movie gives the 640 × 480 movie frame at native resolution.
+`vcb render-video`: movie gives the 640 × 480 movie frame at native resolution. A
+preset's `[drift]` moves its knobs during play, the scrubber and the export as
+`vcb render-video` does: every render of a frame holds the knobs where the hands hold
+them at that frame's time, so a frame looks the same whether you play to it or scrub
+to it (see "The bender's hands in a video").
 
 ## Exporting
 
@@ -445,7 +480,8 @@ play to get the full render of that frame. The readout mode applies as in
 on screen it renders the full frame first. "Export video…" asks for a file, the
 codec (H.264, or ProRes 422 HQ in a `.mov`), the H.264 quality (small, balanced,
 high), the start and the duration. The export runs on its own camera from power-on
-at full size, as `vcb render-video` does, while you keep working; the status line
+at full size, as `vcb render-video` does, the bender's hands moving the knobs frame by
+frame from the export's first frame as they do there, while you keep working; the status line
 shows its progress, rate, time left and a Cancel button, and a cancelled export
 removes its unfinished file. "Save preset" (Cmd+S) and "Save as…" (Shift+Cmd+S)
 write the preset as TOML; the shipped presets are never overwritten.
@@ -517,6 +553,19 @@ what a preset's hands do. Some bends change their look at once when a knob cross
 threshold, the reclock's shear and the rail's lockout among them; the hands cross those
 as a real hand would.
 
+In the app, the *Drift* panel at the end of the inspector sets the section: its switch
+puts the hands on the knobs or takes them off (the panel keeps the values), *Wander* is
+`wander_frac` in percent of a knob's working span, *Speed* is `speed_hz`, and *Jogs* is
+`jog_hz` ("none" at 0); a line under the knobs says what they do. The die rolls the
+hands alone at the Randomize bar's severity, and ↺ takes them off and returns the
+panel's values to the defaults. With a still loaded the panel is dimmed: a still is
+one exposure with the knobs where the preset puts them, and the hands have nothing to
+move. With a video loaded, the panels above keep showing the preset's own values, the
+centre of the wander, and the Drift panel lists where the hands hold the knobs that
+moved for the frame on screen (`rail.load_ma 163 mA, set 150 mA`; a jog shows as a
+setting, `bus.function divide, set bypass`). When a jog rewires the bus bend, the
+status line says "circuit reset", as it does when you flip a switch.
+
 ## Shortcuts
 
 | Key | Action |
@@ -530,6 +579,8 @@ as a real hand would.
 | ← / → | Previous / next video frame |
 | P | Play or stop |
 | G | Open or close the gallery; in it, arrows to move, Enter to apply, Escape to close |
+| L | In the gallery: switch between the presets and the lab |
+| R / K / Delete | In the lab: roll a new batch / keep the selected candidate / discard it |
 | N | Roll a new camera at the Randomize bar's severity |
 | Cmd+Z / Shift+Cmd+Z | Back to the preset before the last roll or preset change / forward again |
 

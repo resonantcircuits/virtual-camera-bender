@@ -24,7 +24,8 @@
 //! weights. A roll never leaves a range, and the app's knobs read the same table.
 //! Each range also says how the bender's hands move its field during a video under
 //! the preset's `[drift]` ([`Motion`], see [`drift`](crate::drift)), and
-//! [`Ranges::drift`] holds the ranges of the `[drift]` section itself.
+//! [`Ranges::drift`] holds the ranges of the `[drift]` section itself, which
+//! [`roll_drift`] rolls for a video.
 //!
 //! **Sections and families.** The roller works in [`Section`]s, the preset's bend
 //! sections plus the processor's settings, grouped into [`Family`]s by the stage of
@@ -81,6 +82,7 @@
 
 mod archetype;
 mod draw;
+mod hands;
 mod naming;
 mod range;
 mod sections;
@@ -90,6 +92,7 @@ mod tuning;
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
 
+use crate::preset::Drift;
 use crate::{Camera, Error, Preset};
 
 #[doc(inline)]
@@ -542,4 +545,31 @@ pub fn clear(preset: &Preset, section: Section) -> Preset {
     let mut preset = preset.clone();
     section.clear(&mut preset);
     preset
+}
+
+/// Rolls the bender's hands for a video: a `[drift]` section from `seed` within `band`.
+///
+/// The hands follow the latent severity a camera rolled with the same seed and band
+/// takes. How far the knobs wander (`wander_frac`) grows along its range from the clean
+/// end to the destroyed end, jittered, as a bend's strength does; how fast they move
+/// (`speed_hz`) sets the motion's kind rather than its damage and is drawn anywhere
+/// between its ends. Jogs are rare, since one turns a bend into another at once: a roll
+/// jogs at all with a chance that grows with the severity, and then at most about one
+/// jog every seven seconds. Values are rounded to two significant digits, and the
+/// section validates. The draws come from a stream of their own, so rolling the hands
+/// changes no camera rolled from the same seed.
+///
+/// # Examples
+///
+/// ```
+/// use vcb_core::random::{self, Band};
+///
+/// let hands = random::roll_drift(42, Band::Broken);
+/// assert_eq!(hands, random::roll_drift(42, Band::Broken));
+/// assert!(hands.wander_frac > 0.0);
+/// assert!(hands.jog_hz < 1.0);
+/// ```
+#[must_use]
+pub fn roll_drift(seed: u64, band: Band) -> Drift {
+    hands::roll(seed, band)
 }
