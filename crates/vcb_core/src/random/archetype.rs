@@ -37,6 +37,7 @@ pub(crate) fn roll_family(
     let ranges = Ranges::new(camera);
     let severity = draw::severity(seed, band);
     let mut preset = preset.clone();
+    let matrix = sections::colour_matrix(&preset);
     for &section in family.sections() {
         section.clear(&mut preset);
     }
@@ -47,6 +48,7 @@ pub(crate) fn roll_family(
     let mut compose = Draw::new(draw::stream_seed(seed, "random.compose"), severity, band);
     let plan = family_plan(&mut compose, family, outside);
     apply(&plan, &ranges, camera, seed, severity, band, &mut preset);
+    sections::keep_colour_matrix(&mut preset, matrix);
     preset
 }
 

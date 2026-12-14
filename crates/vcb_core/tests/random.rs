@@ -529,6 +529,35 @@ fn a_section_roll_leaves_every_other_byte() {
     }
 }
 
+/// A processor roll keeps a colour matrix the preset writes, which no roll sets.
+#[test]
+fn a_processor_roll_keeps_the_presets_colour_matrix() {
+    let camera = camera();
+    let matrix = [[0.9, 0.1, 0.0], [-0.2, 1.1, 0.1], [0.0, -0.1, 1.1]];
+    let mut base = random::roll(&camera, 5, Scope::All, Band::Broken);
+    base.isp = Some(IspOverride {
+        xyz_to_cam: Some(matrix),
+        tone_contrast: Some(1.3),
+        ..IspOverride::default()
+    });
+    for band in BANDS {
+        for seed in 0..12 {
+            let rolled = [
+                random::roll_section(&base, &camera, Section::Processor, band, seed),
+                random::roll_family(&base, &camera, Family::Processor, band, seed),
+            ];
+            for next in rolled {
+                assert_eq!(
+                    next.isp.as_ref().and_then(|isp| isp.xyz_to_cam),
+                    Some(matrix),
+                    "{band} seed {seed} kept the colour matrix"
+                );
+                next.validate().expect("validates");
+            }
+        }
+    }
+}
+
 #[test]
 fn clearing_a_section_restores_the_camera_there() {
     let camera = camera();

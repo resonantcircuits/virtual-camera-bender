@@ -1313,7 +1313,9 @@ gentle, two when broken and three in the worse part of the wrecked band. A famil
 of an existing preset rebuilds the family's sections, one or two of them, and leaves
 every other section, the seed and the description byte for byte; it takes at least one
 section, so it can pass the cap only when the rest of the preset already holds it. A
-section roll rebuilds one section whatever the cap, and `random::clear` resets one.
+section roll rebuilds one section whatever the cap, and `random::clear` resets one. A
+processor roll keeps the preset's colour matrix, which the table leaves out and no roll
+sets.
 
 **Names.** A preset has no name field and its file's name is its stem, so a rolled
 preset's name leads its description: two words from seeded lists (an adjective from

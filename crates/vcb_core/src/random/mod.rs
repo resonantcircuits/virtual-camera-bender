@@ -499,7 +499,8 @@ pub const STORIES: [&str; tuning::ARCHETYPES.len()] = {
 /// Every other section, the seed and the description stay byte for byte; call
 /// [`describe`] to write a description that names the new sections. The roll takes
 /// at least one section of the family, so it can patch in compounding sections past
-/// the band's cap when the rest of the preset already holds them.
+/// the band's cap when the rest of the preset already holds them. The processor's
+/// colour matrix (`[isp] xyz_to_cam`), which no roll sets, stays as the preset writes it.
 #[must_use]
 pub fn roll_family(
     preset: &Preset,
@@ -513,10 +514,10 @@ pub fn roll_family(
 
 /// Rebuilds one section of `preset` from `seed` within `band`.
 ///
-/// Every other byte of the preset, its seed and description included, stays. The
-/// section is rolled whatever the cap, since it was asked for; a section the camera
-/// cannot hold (a bus bend on an ADC too narrow for the bend's selector banks) is
-/// left absent.
+/// Every other byte of the preset, its seed and description included, stays, and so
+/// does the processor's colour matrix, which no roll sets. The section is rolled
+/// whatever the cap, since it was asked for; a section the camera cannot hold (a bus
+/// bend on an ADC too narrow for the bend's selector banks) is left absent.
 #[must_use]
 pub fn roll_section(
     preset: &Preset,
