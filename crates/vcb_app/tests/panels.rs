@@ -125,6 +125,7 @@ fn everything() -> (Preset, Panels) {
             nir_weights: [0.5, 0.4, 0.1],
             foliage_nir: 3.0,
             nir_scale: 1.2,
+            ..OpticsBend::default()
         },
     };
     panels.reclock = ReclockPanel {
@@ -159,6 +160,7 @@ fn everything() -> (Preset, Panels) {
         bend: SensorBend {
             temperature_c: Some(48.0),
             substrate_v: Some(11.2),
+            ..SensorBend::default()
         },
     };
     panels.reset = ResetPanel {

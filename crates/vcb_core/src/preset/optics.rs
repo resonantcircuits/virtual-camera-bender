@@ -1,6 +1,7 @@
-//! The `[bend.optics]` section: the IR-cut filter slid off the sensor.
+//! The `[bend.optics]` section: the IR-cut filter slid off the sensor, the lens reassembled badly.
 
 use crate::Error;
+use crate::camera::model::MAX_LATERAL_CA_FRAC;
 use crate::validate::{non_negative, within};
 
 /// Default NIR radiance weights of linear sRGB red, green and blue.
@@ -20,10 +21,22 @@ const DEFAULT_NIR_WEIGHTS: [f64; 3] = [0.58, 0.38, 0.04];
 /// scene, so the estimate makes it only when a preset asks; 4 is a typical leaf.
 const DEFAULT_FOLIAGE_NIR: f64 = 0.0;
 
-/// The `[bend.optics]` section: the IR-cut filter removed from in front of the sensor.
+/// The `[bend.optics]` section: the IR-cut filter removed, the lens opened and reassembled.
 ///
 /// In the DSC-V1 class of cameras a magnet slides the hot mirror off the sensor, and
 /// without it the silicon sees near infrared (NIR) through all three colour dyes.
+///
+/// A lens that was opened and put back together badly images the colours apart. An
+/// element seated off its axis moves the lens's optical axis off the frame's centre
+/// (`decentre_frac`), so the lateral colour, which grows with the distance from the
+/// axis, fringes one side of the frame more than the other, and the vignetting moves
+/// with the axis; an element swapped or left out spoils the correction of the lateral
+/// colour, which `lateral_ca_frac` replaces with several times the camera's figure. A
+/// tilted element would also tilt the focal plane and soften one side; the optics
+/// model has no lens blur, so that is left out. See [`scene`](crate::scene).
+///
+/// The filter's default position is removed (`ir_cut_pulled_frac = 1`), so a preset
+/// that bends only the lens sets `ir_cut_pulled_frac = 0`.
 ///
 /// Two kinds of value meet here. The filter's position, the dyes' NIR response
 /// (`[sensor] nir_response`), the defocus of the NIR image and of the filter's edge
@@ -43,6 +56,8 @@ const DEFAULT_FOLIAGE_NIR: f64 = 0.0;
 /// nir_weights = [0.58, 0.38, 0.04]
 /// foliage_nir = 0.0              # 4 lets foliage glow (the Wood effect)
 /// nir_scale = 1.0
+/// lateral_ca_frac = [0.004, -0.003]  # red out, blue in, at the corner
+/// decentre_frac = [0.4, 0.0]     # the optical axis 0.4 of the half width right of centre
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -69,6 +84,22 @@ pub struct OpticsBend {
     pub foliage_nir: f64,
     /// Overall NIR radiance relative to visible for a scene of equal energy, at least 0.
     pub nir_scale: f64,
+    /// Lateral chromatic aberration `[red, blue]` of the reassembled lens; `None` keeps the camera's.
+    ///
+    /// Replaces the camera's `[lens] lateral_ca_frac`: the radial displacement of the
+    /// red and blue images against green at the corner of the frame, as a fraction of
+    /// the half diagonal, positive outward, each in `[-0.05, 0.05]`, measured from the
+    /// optical axis. A missing or swapped element leaves several times the factory
+    /// figure, a few thousandths and more.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub lateral_ca_frac: Option<[f64; 2]>,
+    /// Optical axis `[x, y]` off the frame's centre, in fractions of the half width and height.
+    ///
+    /// Each in `[-1, 1]`, positive to the right and down the sensor in its landscape
+    /// orientation: an element seated off its axis. The lateral colour grows from the
+    /// axis, so its fringes widen towards the side away from it, and the vignetting
+    /// centres on it. `[0, 0]`, the default, is a centred lens.
+    pub decentre_frac: [f64; 2],
 }
 
 impl Default for OpticsBend {
@@ -79,6 +110,8 @@ impl Default for OpticsBend {
             nir_weights: DEFAULT_NIR_WEIGHTS,
             foliage_nir: DEFAULT_FOLIAGE_NIR,
             nir_scale: 1.0,
+            lateral_ca_frac: None,
+            decentre_frac: [0.0, 0.0],
         }
     }
 }
@@ -96,6 +129,25 @@ impl OpticsBend {
             non_negative(&format!("bend.optics.nir_weights ({channel})"), weight)?;
         }
         non_negative("bend.optics.foliage_nir", self.foliage_nir)?;
-        non_negative("bend.optics.nir_scale", self.nir_scale)
+        non_negative("bend.optics.nir_scale", self.nir_scale)?;
+        if let Some(lateral_ca_frac) = self.lateral_ca_frac {
+            for (channel, frac) in ["red", "blue"].iter().zip(lateral_ca_frac) {
+                within(
+                    &format!("bend.optics.lateral_ca_frac ({channel})"),
+                    frac,
+                    -MAX_LATERAL_CA_FRAC,
+                    MAX_LATERAL_CA_FRAC,
+                )?;
+            }
+        }
+        for (axis, frac) in ["x", "y"].iter().zip(self.decentre_frac) {
+            within(
+                &format!("bend.optics.decentre_frac ({axis})"),
+                frac,
+                -1.0,
+                1.0,
+            )?;
+        }
+        Ok(())
     }
 }

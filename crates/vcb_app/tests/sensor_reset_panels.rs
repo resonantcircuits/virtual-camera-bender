@@ -46,6 +46,7 @@ fn sensor_panel() -> SensorBendPanel {
         bend: SensorBend {
             temperature_c: Some(55.0),
             substrate_v: Some(13.25),
+            ..SensorBend::default()
         },
     }
 }
@@ -220,6 +221,7 @@ fn the_sensor_readout_shows_the_dark_multiple_and_the_well_from_the_camera() {
     let one_doubling = SensorBend {
         temperature_c: Some(s.reference_temp_c + s.dark_doubling_c),
         substrate_v: None,
+        ..SensorBend::default()
     };
     assert!(
         close(sensor::dark_multiple(&camera, &one_doubling), 2.0),
@@ -228,12 +230,14 @@ fn the_sensor_readout_shows_the_dark_multiple_and_the_well_from_the_camera() {
     let cold = SensorBend {
         temperature_c: Some(s.reference_temp_c - 3.0 * s.dark_doubling_c),
         substrate_v: None,
+        ..SensorBend::default()
     };
     assert!(close(sensor::dark_multiple(&camera, &cold), 0.125));
 
     let heat_gun = SensorBend {
         temperature_c: Some(70.0),
         substrate_v: None,
+        ..SensorBend::default()
     };
     let k = math::exp2((70.0 - s.reference_temp_c) / s.dark_doubling_c);
     let text = sensor::bend_readout(&camera, &heat_gun);
@@ -252,6 +256,7 @@ fn the_sensor_readout_shows_the_dark_multiple_and_the_well_from_the_camera() {
     let raised = SensorBend {
         temperature_c: None,
         substrate_v: Some(s.substrate_v + 2.0),
+        ..SensorBend::default()
     };
     let (well_e, drain) = sensor::well_at_bias(&camera, &raised).expect("in range");
     assert!(
@@ -270,6 +275,7 @@ fn the_sensor_readout_shows_the_dark_multiple_and_the_well_from_the_camera() {
     let lowered = SensorBend {
         temperature_c: None,
         substrate_v: Some(s.substrate_v - s.drain_loss_v / 2.0),
+        ..SensorBend::default()
     };
     let (well_e, drain) = sensor::well_at_bias(&camera, &lowered).expect("in range");
     assert!(
@@ -283,6 +289,7 @@ fn the_sensor_readout_shows_the_dark_multiple_and_the_well_from_the_camera() {
     let gone = SensorBend {
         temperature_c: None,
         substrate_v: Some(s.substrate_v - s.drain_loss_v),
+        ..SensorBend::default()
     };
     assert!(
         sensor::bend_readout(&camera, &gone).ends_with("overflow drain at 0 %."),
@@ -378,6 +385,7 @@ fn the_knobs_show_their_units_and_span_the_defaults() {
         preset.bend.sensor = Some(SensorBend {
             temperature_c: Some(temperature_c),
             substrate_v: Some(substrate_v),
+            ..SensorBend::default()
         });
         preset.bend.reset = Some(ResetBend {
             drop_hz,

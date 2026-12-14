@@ -27,6 +27,13 @@ const MAX_VIGNETTE_STOPS: f64 = 8.0;
 /// A blur radius of half the frame or more has no edge left to blur and is a typo.
 const MAX_LENS_BLUR_FRAC: f64 = 0.5;
 
+/// Largest accepted lateral chromatic aberration, as a fraction of the half diagonal.
+///
+/// Lens tests grade a lateral colour above 0.15 % of the centre-to-corner distance as
+/// severe; 5 %, about 70 pixels at the corner of a 4 MP frame, lies far past a lens
+/// with an element missing, and beyond it the value is a typo.
+pub(crate) const MAX_LATERAL_CA_FRAC: f64 = 0.05;
+
 /// Largest supported width of one SDRAM address field (column, row or bank) in bits.
 const MAX_ADDRESS_FIELD_BITS: u8 = 16;
 
@@ -215,6 +222,14 @@ impl Camera {
                     "{field} must lie in [0, {MAX_LENS_BLUR_FRAC}), got {frac}"
                 )));
             }
+        }
+        for (channel, frac) in ["red", "blue"].iter().zip(lens.lateral_ca_frac) {
+            within(
+                &format!("lens.lateral_ca_frac ({channel})"),
+                frac,
+                -MAX_LATERAL_CA_FRAC,
+                MAX_LATERAL_CA_FRAC,
+            )?;
         }
         Ok(())
     }

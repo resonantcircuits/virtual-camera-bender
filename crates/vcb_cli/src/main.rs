@@ -12,7 +12,8 @@
 //!
 //! `render`, `render-video`, `sheet` and `inspect` take the same preset overrides:
 //! `--mode`, `--resolution`, `--long-edge <px>` (a match-input sensor at most that
-//! long, switching to match-input) and `--seed`.
+//! long, switching to match-input), `--jpeg` (the camera's quality setting) and
+//! `--seed`.
 //!
 //! Camera files are looked up as `<camera-dir>/<name>.toml`, where the directory is
 //! `--camera-dir`, else `$VCB_CAMERAS`, else `cameras/`. Video needs `ffmpeg` and
@@ -31,6 +32,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
+use vcb_core::codec::Quality;
 use vcb_core::preset::{Mode, Readout, Resolution};
 use vcb_core::{Camera, Preset, Simulator, Timing};
 use vcb_io::Format;
@@ -90,6 +92,9 @@ struct Overrides {
         )
     )]
     long_edge: Option<u32>,
+    /// Override the JPEG quality the camera writes: superfine, fine or normal.
+    #[arg(long, value_name = "QUALITY")]
+    jpeg: Option<Quality>,
     /// Override the preset's noise seed, an unsigned integer.
     #[arg(long)]
     seed: Option<u64>,
@@ -117,6 +122,9 @@ impl Overrides {
             if self.resolution.is_none() {
                 preset.readout.resolution = Resolution::MatchInput;
             }
+        }
+        if let Some(jpeg) = self.jpeg {
+            preset.readout.jpeg = Some(jpeg);
         }
         if let Some(seed) = self.seed {
             preset.seed = seed;

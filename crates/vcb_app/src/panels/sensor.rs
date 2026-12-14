@@ -237,6 +237,7 @@ impl Default for SensorBendPanel {
             bend: SensorBend {
                 temperature_c: Some(DEFAULT_TEMPERATURE_C),
                 substrate_v: None,
+                ..SensorBend::default()
             },
         }
     }

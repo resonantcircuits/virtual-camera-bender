@@ -84,6 +84,9 @@ mod dct;
 mod huffman;
 mod scan;
 
+use std::fmt::{self, Display, Formatter};
+use std::str::FromStr;
+
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use rayon::slice::{ParallelSlice, ParallelSliceMut};
 
@@ -127,6 +130,10 @@ pub enum ChromaUp {
 }
 
 /// The camera's JPEG quality setting.
+///
+/// Each setting names one pair of the camera's quantisation tables, `[jpeg.tables.*]`.
+/// The readout mode's camera section picks one (`[still] jpeg`, `[movie] jpeg`), and a
+/// preset's `[readout] jpeg` picks another, as the photographer does in the menu.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
@@ -138,6 +145,42 @@ pub enum Quality {
     Fine,
     /// The coarsest setting.
     Normal,
+}
+
+impl Quality {
+    /// Every setting, from the finest to the coarsest: the tables a camera file holds.
+    pub const ALL: [Self; 3] = [Self::Superfine, Self::Fine, Self::Normal];
+}
+
+impl Display for Quality {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Superfine => "superfine",
+            Self::Fine => "fine",
+            Self::Normal => "normal",
+        })
+    }
+}
+
+impl FromStr for Quality {
+    type Err = Error;
+
+    /// Parses the name of one of the camera's tables.
+    ///
+    /// # Errors
+    ///
+    /// Returns a configuration error naming the tables for any other name.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|quality| quality.to_string() == s)
+            .ok_or_else(|| {
+                Error::config(format!(
+                    "jpeg quality must name one of the camera's tables, \"superfine\", \"fine\" \
+                     or \"normal\", got \"{s}\""
+                ))
+            })
+    }
 }
 
 /// One luma and one chroma quantisation table, rows of 8 in natural order.
@@ -157,7 +200,7 @@ pub struct QuantTables {
 /// Parameters of the JPEG encoder and decoder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params {
-    /// Quality setting of the readout mode.
+    /// Quality setting: the preset's `[readout] jpeg`, else the readout mode's.
     pub quality: Quality,
     /// Quantisation tables of that setting.
     pub tables: QuantTables,
@@ -177,19 +220,20 @@ pub struct Params {
 impl Params {
     /// Resolves the codec parameters from the camera, preset and derived timing.
     ///
-    /// The still and movie sections each select a quality setting; its tables come
-    /// from the camera's `[jpeg.tables]`, and the scan's restart interval is the camera's
-    /// `[jpeg] restart_interval`.
+    /// The still and movie sections each select a quality setting, which the preset's
+    /// `[readout] jpeg` replaces in either mode; its tables come from the camera's
+    /// `[jpeg.tables]`, and the scan's restart interval is the camera's `[jpeg]
+    /// restart_interval`. The same parameters drive the direct round trip and the
+    /// scan's path through the compressed buffer.
     ///
     /// # Errors
     ///
     /// Returns a configuration error if a value is out of range.
     pub fn resolve(camera: &Camera, preset: &Preset, timing: &Timing) -> Result<Self, Error> {
-        let _ = preset;
-        let quality = match timing.mode {
+        let quality = preset.readout.jpeg.unwrap_or(match timing.mode {
             Mode::Still => camera.still.jpeg,
             Mode::Movie => camera.movie.jpeg,
-        };
+        });
         Ok(Self {
             quality,
             tables: camera.jpeg.tables.get(quality).clone(),

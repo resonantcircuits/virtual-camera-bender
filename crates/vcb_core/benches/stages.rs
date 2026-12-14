@@ -22,6 +22,12 @@
 //! the scan's path: the entropy coder, the SDRAM and the decoder in place of the
 //! codec's direct round trip.
 //!
+//! The four small models of stage 22 run as cases built in code from the clean
+//! preset ([`case`]): the scene with a decentred lens's lateral colour, with and without
+//! the IR-cut filter, the sensor with a damaged array (column and cluster defects), the
+//! development with the processor's mosaic shifted, and the codec with the normal
+//! tables.
+//!
 //! Each stage bench times one public stage function on the signal that the stages
 //! before it produced. Persistent state carries on from one iteration to the next, as
 //! in a video. The stages that rewrite their buffer in place, the bus bend, the capture,
@@ -43,11 +49,13 @@ use divan::Bencher;
 use divan::counter::BytesCount;
 use vcb_core::adc::{self, Codes};
 use vcb_core::afe::{self, Analog};
+use vcb_core::codec::Quality;
 use vcb_core::isp::{self, Raw};
 use vcb_core::math;
 use vcb_core::power::{self, Rail};
 use vcb_core::preset::{
-    AddressFault, DataFault, FaultKind, MemoryBend, Mode, Resolution, SerialBend,
+    AddressFault, DataFault, FaultKind, IspOverride, MemoryBend, Mode, OpticsBend, Resolution,
+    SensorBend, SerialBend,
 };
 use vcb_core::readout::{self, Stream};
 use vcb_core::sensor::{self, Charge};
@@ -62,12 +70,34 @@ fn main() {
 /// Presets benchmarked by every stage, named by their file `presets/a520-<name>.toml`.
 const PRESETS: [&str; 2] = ["clean", "hpf"];
 
-/// Presets of the scene bench: the two of every stage and the IR-cut filter removed.
-const SCENE_PRESETS: [&str; 3] = ["clean", "hpf", "full-spectrum"];
+/// Cases of the scene bench: the two presets of every stage, the IR-cut filter removed,
+/// and a decentred lens's lateral colour without and with the filter; see [`case`].
+const SCENE_CASES: [&str; 5] = [
+    "clean",
+    "hpf",
+    "full-spectrum",
+    "lateral-ca",
+    "lateral-ca-full-spectrum",
+];
 
-/// Presets of the sensor bench: the two of every stage, a hot CCD, a drainless one and a
-/// light leak.
-const SENSOR_PRESETS: [&str; 5] = ["clean", "hpf", "heat-gun", "substrate", "light-leak"];
+/// Cases of the sensor bench: the two presets of every stage, a hot CCD, a drainless
+/// one, a light leak, and a damaged array; see [`case`].
+const SENSOR_CASES: [&str; 6] = [
+    "clean",
+    "hpf",
+    "heat-gun",
+    "substrate",
+    "light-leak",
+    "defects",
+];
+
+/// Cases of the development bench: the two presets of every stage and the processor's
+/// mosaic shifted; see [`case`].
+const DEVELOP_CASES: [&str; 3] = ["clean", "hpf", "cfa-phase"];
+
+/// Cases of the codec bench: the two presets of every stage and the normal tables; see
+/// [`case`].
+const CODEC_CASES: [&str; 3] = ["clean", "hpf", "jpeg-normal"];
 
 /// Cases of the AFE bench: the two presets of every stage, a sagging rail, a weak reset
 /// gate and bit errors on the serial link; see [`afe_case`].
@@ -102,9 +132,10 @@ const MEMORY_CASES: [&str; 8] = [
 /// Cases of the JPEG-buffer bench: the scan through the SDRAM; see [`scan_case`].
 const SCAN_CASES: [&str; 5] = ["empty", "d3-high", "s9000-tear", "a11-low", "hot-120"];
 
-/// Presets of the whole-chain bench: the two of every stage, one per bent stage, and the
-/// two whose frames take the compressed buffer's path.
-const FRAME_PRESETS: [&str; 13] = [
+/// Cases of the whole-chain bench: the two presets of every stage, one per bent stage,
+/// the two whose frames take the compressed buffer's path, and stage 22's four models;
+/// see [`case`].
+const FRAME_CASES: [&str; 17] = [
     "clean",
     "hpf",
     "full-spectrum",
@@ -118,6 +149,10 @@ const FRAME_PRESETS: [&str; 13] = [
     "hot-board",
     "card-rot",
     "strip-repeat",
+    "lateral-ca",
+    "defects",
+    "cfa-phase",
+    "jpeg-normal",
 ];
 
 /// Width of the scene: the A520's native still width.
@@ -142,6 +177,66 @@ fn load(name: &str) -> (Camera, Preset) {
     preset.readout.mode = Mode::Still;
     preset.readout.resolution = Resolution::Native;
     (camera, preset)
+}
+
+/// Returns a bench case: a preset file, perhaps with one of stage 22's models set.
+///
+/// `lateral-ca` gives the clean camera a lens reassembled with its optical axis 0.3 of
+/// the half width off centre and red and blue 0.4 % and 0.3 % of the half diagonal
+/// apart from green at the corner; `lateral-ca-full-spectrum` the same lens without the
+/// IR-cut filter, whose NIR image is scaled too. `defects` damages the clean camera's
+/// array with two blocked, one leaking and two trapping registers and five dead and
+/// five hot clusters per megapixel. `cfa-phase` shifts the clean processor's mosaic one
+/// column; `jpeg-normal` writes the clean still with the normal tables. Any other name
+/// is a preset file's.
+fn case(name: &str) -> (Camera, Preset) {
+    let lens = |preset: &mut Preset, pulled: f64| {
+        preset.bend.optics = Some(OpticsBend {
+            ir_cut_pulled_frac: pulled,
+            lateral_ca_frac: Some([0.004, -0.003]),
+            decentre_frac: [0.3, 0.0],
+            ..preset.bend.optics.unwrap_or_default()
+        });
+    };
+    match name {
+        "lateral-ca" => {
+            let (camera, mut preset) = load("clean");
+            lens(&mut preset, 0.0);
+            (camera, preset)
+        }
+        "lateral-ca-full-spectrum" => {
+            let (camera, mut preset) = load("full-spectrum");
+            let pulled = preset.bend.optics.map_or(1.0, |o| o.ir_cut_pulled_frac);
+            lens(&mut preset, pulled);
+            (camera, preset)
+        }
+        "defects" => {
+            let (camera, mut preset) = load("clean");
+            preset.bend.sensor = Some(SensorBend {
+                dead_columns_per_mpix: 2.0,
+                hot_columns_per_mpix: 1.0,
+                trap_columns_per_mpix: 2.0,
+                dead_clusters_per_mpix: 5.0,
+                hot_clusters_per_mpix: 5.0,
+                ..SensorBend::default()
+            });
+            (camera, preset)
+        }
+        "cfa-phase" => {
+            let (camera, mut preset) = load("clean");
+            preset.isp = Some(IspOverride {
+                cfa_phase: Some([1, 0]),
+                ..preset.isp.unwrap_or_default()
+            });
+            (camera, preset)
+        }
+        "jpeg-normal" => {
+            let (camera, mut preset) = load("clean");
+            preset.readout.jpeg = Some(Quality::Normal);
+            (camera, preset)
+        }
+        file => load(file),
+    }
 }
 
 /// Draws the benchmark scene: sky with a clipped sun, buildings, textured ground.
@@ -236,7 +331,16 @@ fn unresolved(stage: &str, error: &vcb_core::Error) -> ! {
 impl Chain {
     /// Resolves every stage for the named preset and runs the chain once.
     fn new(name: &str) -> Self {
-        let (camera, preset) = load(name);
+        Self::of(load(name))
+    }
+
+    /// Resolves every stage for a bench case and runs the chain once; see [`case`].
+    fn case(name: &str) -> Self {
+        Self::of(case(name))
+    }
+
+    /// Resolves every stage for a camera and preset and runs the chain once.
+    fn of((camera, preset): (Camera, Preset)) -> Self {
         let timing = Timing::derive(&camera, &preset, WIDTH, HEIGHT)
             .unwrap_or_else(|error| panic!("cannot derive the timing: {error}"));
         let (c, p, t) = (&camera, &preset, &timing);
@@ -360,9 +464,9 @@ impl Chain {
     }
 }
 
-#[divan::bench(args = SCENE_PRESETS, sample_count = 20)]
-fn scene_prepare(bencher: Bencher, preset: &str) {
-    let mut chain = Chain::new(preset);
+#[divan::bench(args = SCENE_CASES, sample_count = 20)]
+fn scene_prepare(bencher: Bencher, case: &str) {
+    let mut chain = Chain::case(case);
     bencher.bench_local(|| {
         scene::prepare(
             &chain.scene,
@@ -373,9 +477,9 @@ fn scene_prepare(bencher: Bencher, preset: &str) {
     });
 }
 
-#[divan::bench(args = SENSOR_PRESETS, sample_count = 20)]
-fn sensor_expose(bencher: Bencher, preset: &str) {
-    let mut chain = Chain::new(preset);
+#[divan::bench(args = SENSOR_CASES, sample_count = 20)]
+fn sensor_expose(bencher: Bencher, case: &str) {
+    let mut chain = Chain::case(case);
     let Chain {
         sensor,
         sensor_state,
@@ -666,9 +770,9 @@ fn memory_bend_scan(bencher: Bencher, case: &str) {
         .bench_local_refs(|scan| memory::bend_scan(Some(&params), state, 0, scan));
 }
 
-#[divan::bench(args = PRESETS, sample_count = 20)]
-fn isp_develop(bencher: Bencher, preset: &str) {
-    let mut chain = Chain::new(preset);
+#[divan::bench(args = DEVELOP_CASES, sample_count = 20)]
+fn isp_develop(bencher: Bencher, case: &str) {
+    let mut chain = Chain::case(case);
     let Chain {
         isp,
         isp_state,
@@ -679,9 +783,9 @@ fn isp_develop(bencher: Bencher, preset: &str) {
     bencher.bench_local(|| isp::develop(isp, isp_state, read_back, developed));
 }
 
-#[divan::bench(args = PRESETS, sample_count = 20)]
-fn codec_encode(bencher: Bencher, preset: &str) {
-    let mut chain = Chain::new(preset);
+#[divan::bench(args = CODEC_CASES, sample_count = 20)]
+fn codec_encode(bencher: Bencher, case: &str) {
+    let mut chain = Chain::case(case);
     let Chain {
         codec,
         codec_state,
@@ -693,9 +797,9 @@ fn codec_encode(bencher: Bencher, preset: &str) {
         .bench_local_refs(|frame| codec::encode(codec, codec_state, frame));
 }
 
-#[divan::bench(args = FRAME_PRESETS, sample_count = 20)]
-fn frame(bencher: Bencher, preset: &str) {
-    let (camera, preset) = load(preset);
+#[divan::bench(args = FRAME_CASES, sample_count = 20)]
+fn frame(bencher: Bencher, case: &str) {
+    let (camera, preset) = self::case(case);
     let input = input();
     let mut simulator = Simulator::builder((camera, preset))
         .input_size(WIDTH, HEIGHT)

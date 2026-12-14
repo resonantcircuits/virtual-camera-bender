@@ -51,6 +51,7 @@ fn optics_panel() -> OpticsPanel {
             nir_weights: [0.5, 0.3, 0.2],
             foliage_nir: 3.5,
             nir_scale: 1.4,
+            ..OpticsBend::default()
         },
     }
 }
