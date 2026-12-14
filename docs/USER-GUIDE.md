@@ -367,10 +367,15 @@ below 2.7 V, the processor browns out below 2.4 V, the bend's logic stops below
 
 The Randomize bar under the toolbar rolls the camera's circuits, the way a bender
 patches a camera: a coherent set of bends with physical values, under one severity.
-Pick the severity first: *Gentle* (a photograph with something wrong with it),
-*Broken* (strong damage over a scene that still reads), *Wrecked* (destruction that
-still shows there was a scene) or *Explore* (anything between). One severity drawn in
-that band sets every value of a roll.
+Pick the severity first: *Gentle* (a photograph with something wrong with it, one or
+two circuits, each set where its look first shows in a gallery thumbnail), *Broken*
+(strong damage over a scene that still reads, about two circuits), *Wrecked* (three
+circuits stacked: the scene is nearly gone, but something of it survives) or
+*Explore* (anything between). One severity drawn in that band sets every value of a
+roll. No roll reaches a dead frame on purpose: the rail's dips stay above the
+processor's brownout, and the circuits that would turn the frame to noise or a flat
+field are kept off the top bits. A few remain a matter of luck, such as a serial link
+that flips the AFE's output off for the one frame a still is.
 
 *New camera* (N) rolls a whole camera: a story of what the bender did (a solder
 bridge, a dying battery, a heat gun, ribbon damage, a reclock, an open body, card
@@ -379,8 +384,10 @@ circuits with their values, and a name, which shows in the preset picker as the 
 name it would be saved as (`a520-warped-box-96 (unsaved)`), with the preset's
 description beside the picker, starting with the name. It keeps the readout's mode,
 resolution, long edge and orientation and the scene's settings, which belong to your
-session rather than to the circuits; the noise seed is the roll's. With a video loaded,
-*New camera* also rolls the bender's hands for the take (a `[drift]` section, see
+session rather than to the circuits; the noise seed is the roll's. The description says
+what is wrong with the camera in plain words (`a sensor heated to 118 °C`, `a sagging
+supply rail with 12 Hz ripple and load spikes`, `memory pin a9 stuck high`), naming each
+part once. With a video loaded, *New camera* also rolls the bender's hands for the take (a `[drift]` section, see
 "The bender's hands in a video") from the camera's seed and severity, and a small
 "+ hands" beside the button and the status line ("Rolled a new camera with the
 bender's hands") say so; with a still it rolls none, since a still shows no hands. The family buttons
@@ -501,8 +508,8 @@ writes eight files to `rolls/`, created if missing, each named after its rolled 
 (`a520-haunted-brick-61.toml`) and carrying a description that starts with that name
 and says what the camera holds. Its first line is a comment with the command that rolls
 it again. `--severity` is `gentle` (a photograph with one thing wrong), `broken`
-(strong damage over a scene that reads), `wrecked` (the scene barely survives) or
-`explore` (any of them, the default). `--family` keeps the roll to one stage of the
+(strong damage over a scene that reads), `wrecked` (the scene nearly gone, something of
+it surviving) or `explore` (any of them, the default). `--family` keeps the roll to one stage of the
 camera: `optics`, `sensor`, `readout`, `afe`, `bus`, `clock`, `power`, `memory` or
 `processor`; the default `all` picks a story of what the bender did and rolls its
 sections. Each roll takes the next seed after `--seed`, which is also the preset's
@@ -515,6 +522,14 @@ noise seed included: `--family power` rebuilds the rail, `--section leak` the li
 leak alone (`bus`, `clocks`, `afe`, `optics`, `sensor`, `rail`, `clock`, `memory`,
 `reset`, `serial`, `leak` or `processor`). The file is named after the source, the part
 and the seed (`a520-hpf-rail-7.toml`), and its description is written anew.
+
+`--hands` also rolls the bender's hands for a video, a `[drift]` section from the same
+seed and severity as the camera (see "The bender's hands in a video"), as *New camera*
+does in the app with a video loaded; the hands change nothing of the camera, and a
+still ignores them. A gentle bender's hand rests on the knobs and barely shows, a
+wrecked one cannot leave them alone, and jogs come in a minority of rolls, seconds
+apart. With `--from` and no `--family` or `--section`, `--hands` rolls the hands alone
+and keeps the rest of the preset (`a520-hpf-hands-7.toml`).
 
 A roll never overwrites a different preset: if the output folder already holds another
 file of the same name, the new one takes a suffix (`-2`). `vcb presets --dir rolls` lists
@@ -544,8 +559,8 @@ so keep it rare: at one a second a divider becomes another bend within a second.
 
 Only what the preset sets moves, and only what a hand could move during a take: a
 section the preset does not set, a knob at zero and a value left to the camera stay put,
-and so do the parts of the unit (the sensor's defects, a soldered capacitor, the lens's
-colour error), where the body is open, the processor's settings and the exposure. The
+and so do the parts of the unit (the sensor's defects, a soldered capacitor, the delay
+of the AFE's reset sample, the lens's colour error), where the body is open, the processor's settings and the exposure. The
 take starts at the preset: frame 0 of the video is the still `vcb render` writes, which
 ignores `[drift]`. The hands follow the video's clock from the first frame rendered (after `--start`, if
 given), so the same preset moves the same way at any frame rate. `vcb inspect` says

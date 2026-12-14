@@ -42,8 +42,9 @@
 //!
 //! **Names.** A rolled preset's description starts with a two-word camera name drawn
 //! from seeded word lists and continues with one line composed from the sections it
-//! holds: `"Shorted Pocket-07: a sagging rail with load spikes, the frame buffer's
-//! stale content."` The preset schema has no name field and a preset file's name is
+//! holds, in a photographer's words and naming each part once: `"Shorted Pocket-07: a
+//! sagging supply rail with 12 Hz ripple and load spikes and a memory chip at 121 °C."`
+//! The preset schema has no name field and a preset file's name is
 //! its stem, so the name lives in the description, where the gallery and `vcb presets`
 //! show it and where it travels with the file; [`name`] reads it back and
 //! [`file_stem`] makes a file name of it.
@@ -550,10 +551,11 @@ pub fn clear(preset: &Preset, section: Section) -> Preset {
 /// Rolls the bender's hands for a video: a `[drift]` section from `seed` within `band`.
 ///
 /// The hands follow the latent severity a camera rolled with the same seed and band
-/// takes. How far the knobs wander (`wander_frac`) grows along its range from the clean
-/// end to the destroyed end, jittered, as a bend's strength does; how fast they move
-/// (`speed_hz`) sets the motion's kind rather than its damage and is drawn anywhere
-/// between its ends. Jogs are rare, since one turns a bend into another at once: a roll
+/// takes. How far the knobs wander (`wander_frac`) and how fast they move (`speed_hz`)
+/// grow along their ranges from the clean end to the destroyed end, jittered, as a
+/// bend's strength does: a gentle bender's hand rests on a knob, a wrecked one cannot
+/// leave the knobs alone, and none moves fast enough to flip a stepping bend every few
+/// frames. Jogs are rare, since one turns a bend into another at once: a roll
 /// jogs at all with a chance that grows with the severity, and then at most about one
 /// jog every seven seconds. Values are rounded to two significant digits, and the
 /// section validates. The draws come from a stream of their own, so rolling the hands

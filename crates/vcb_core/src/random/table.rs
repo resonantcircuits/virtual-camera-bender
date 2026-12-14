@@ -55,8 +55,8 @@ const FIRMWARE: &str = "a setting of the processor's firmware, which no hand rea
 /// The ranges of the `[drift]` section's fields: how far, how fast and how often the hands move.
 ///
 /// [`roll_drift`](crate::random::roll_drift) rolls a section within them and the app's
-/// drift knobs read their bounds. `wander_frac` follows the severity like a bend's
-/// strength; `speed_hz` sets the motion's kind rather than its damage.
+/// drift knobs read their bounds. `wander_frac` and `speed_hz` follow the severity like
+/// a bend's strength.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DriftRanges {
     /// `[drift] wander_frac`, a fraction of each knob's working span.
@@ -1246,9 +1246,12 @@ fn radii(camera: &Camera, rows: &mut Rows<'_>, presets: [Option<f64>; 3]) {
 /// The ranges of the `[drift]` section.
 ///
 /// A twentieth of a knob's working span is about where the hands start to show on the
-/// sample's pan; half of it sweeps a bend from barely there to nearly buried. Speeds run
-/// from a hand resting for minutes to a tremor; jogs from one in a long take to several
-/// a second.
+/// sample's pan; half of it sweeps a bend from barely there to nearly buried, and the
+/// wrecked end's two thirds is a bender who cannot leave the knobs alone. The knob's
+/// speeds run from a hand resting for minutes to a tremor; a roll's from a new heading
+/// every five seconds to one every two thirds of a second, which a stepping bend (the
+/// reclock, the rail) crosses a few times a second at most, so no band strobes. Jogs
+/// run from one in a long take to several a second.
 pub(crate) fn drift() -> DriftRanges {
     let Drift {
         wander_frac,
