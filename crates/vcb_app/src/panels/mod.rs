@@ -3,7 +3,8 @@
 //! The panels follow the signal: [`scene`], [`optics`], [`sensor`], [`readout`],
 //! [`clocks`], [`afe`], [`bus`], the master clock ([`reclock`]), [`isp`] (the processor
 //! and its JPEG encoder), the frame [`memory`], and the supply [`rail`] last, with the
-//! [`strip`] above them as a map. Each panel edits the preset and reports an [`Edit`]:
+//! [`strip`] above them as a map, and the bender's hands during a video ([`drift`]) at
+//! the end, apart from the stages. Each panel edits the preset and reports an [`Edit`]:
 //! whether a value changed, whether a control is being dragged, and whether a drag
 //! just ended. The app turns those into preview and full renders.
 //!
@@ -19,12 +20,15 @@
 //! value is shown. The knobs of the bends and the processor are made from the camera's
 //! range table in the core, the one the roller draws from: a [`Dial`] names a field's
 //! key and how the panel shows it, and the [`Bench`] of a pass makes its knob from the
-//! table's bounds, scale, default and unit. Every bend [`Block`] has a die and a reset
-//! beside its name; a click is left on the bench as an [`Ask`] for the app to carry out.
+//! table's bounds, scale, default and unit; the drift panel's knobs read the table's
+//! ranges of the `[drift]` section. Every bend [`Block`], and the drift panel, has a die
+//! and a reset beside its name; a click is left on the bench as an [`Ask`] for the app
+//! to carry out.
 
 pub mod afe;
 pub mod bus;
 pub mod clocks;
+pub mod drift;
 pub mod isp;
 pub mod memory;
 pub mod optics;
@@ -122,13 +126,15 @@ pub enum PanelId {
     Jpeg,
     /// The frame-buffer SDRAM bend, `[bend.memory]`.
     Memory,
-    /// The supply-rail bend, `[bend.rail]`, at the end of the inspector.
+    /// The supply-rail bend, `[bend.rail]`, the last stage of the inspector.
     Power,
+    /// The bender's hands during a video, `[drift]`, after the stages.
+    Drift,
 }
 
 impl PanelId {
     /// Every panel, in the inspector's order; the JPEG encoder ends the processor panel.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Scene,
         Self::Optics,
         Self::Sensor,
@@ -141,6 +147,7 @@ impl PanelId {
         Self::Jpeg,
         Self::Memory,
         Self::Power,
+        Self::Drift,
     ];
 
     /// The panel's short name for command lines, such as `afe` or `jpeg`.
@@ -159,6 +166,7 @@ impl PanelId {
             Self::Jpeg => "jpeg",
             Self::Memory => "memory",
             Self::Power => "power",
+            Self::Drift => "drift",
         }
     }
 
@@ -178,6 +186,7 @@ impl PanelId {
             Self::Jpeg => "JPEG encoder",
             Self::Memory => "Memory",
             Self::Power => "Power",
+            Self::Drift => "Drift",
         }
     }
 }
@@ -349,7 +358,7 @@ pub enum Target {
     Block(Block),
 }
 
-/// The panels that hold state the preset cannot: the eleven bends and the long edge.
+/// The panels that hold state the preset cannot: the eleven bends, the hands and the long edge.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Panels {
     /// The readout's long edge, kept at native resolution.
@@ -376,6 +385,8 @@ pub struct Panels {
     pub memory: memory::MemoryPanel,
     /// The supply-rail bend.
     pub rail: rail::RailPanel,
+    /// The bender's hands during a video.
+    pub drift: drift::DriftPanel,
 }
 
 impl Panels {
@@ -401,6 +412,7 @@ impl Panels {
         self.reclock.load(preset);
         self.memory.load(preset);
         self.rail.load(preset);
+        self.drift.load(preset);
     }
 
     /// Switches `block` off, returns it to the panel's fresh values and writes it into `preset`.
@@ -503,6 +515,13 @@ impl Panels {
         self.reclock.apply(preset);
         self.memory.apply(preset);
         self.rail.apply(preset);
+        self.drift.apply(preset);
+    }
+
+    /// Takes the hands off the knobs, returns them to the panel's fresh values and writes `[drift]` into `preset`.
+    pub fn reset_hands(&mut self, preset: &mut Preset) {
+        self.drift = drift::DriftPanel::default();
+        self.drift.apply(preset);
     }
 }
 
@@ -712,16 +731,19 @@ impl Dial {
 
     /// The field's numeric range in `ranges`.
     ///
+    /// A field of the `[drift]` section (`drift.wander_frac`) takes the table's drift
+    /// ranges, which lie outside its sections ([`Ranges::drift`]).
+    ///
     /// # Panics
     ///
     /// Panics if the table has no numeric range under the dial's key: a panel naming a
     /// field the core does not know is a bug.
     #[must_use]
     pub fn number(self, ranges: &Ranges) -> &Number {
-        ranges
-            .get(self.key)
-            .and_then(random::Range::number)
-            .unwrap_or_else(|| panic!("the range table has no numeric range {:?}", self.key))
+        let Some((number, _)) = field(ranges, self.key) else {
+            panic!("the range table has no numeric range {:?}", self.key)
+        };
+        number
     }
 
     /// The value the preset holds when it does not write the field: the camera's own for an override.
@@ -745,17 +767,15 @@ impl Dial {
     /// Panics as [`Dial::number`] does.
     #[must_use]
     pub fn knob(self, ranges: &Ranges) -> Knob {
-        let range = ranges
-            .get(self.key)
-            .unwrap_or_else(|| panic!("the range table has no range {:?}", self.key));
-        let number = self.number(ranges);
+        let (number, table_unit) = field(ranges, self.key)
+            .unwrap_or_else(|| panic!("the range table has no numeric range {:?}", self.key));
         let (low, high) = (self.scale.show(number.min), self.scale.show(number.max));
         let (log, smallest) = match number.scale {
             random::Scale::Linear => (false, 0.0),
             random::Scale::Log { smallest } => (true, self.scale.show(smallest)),
             random::Scale::LogLoss { smallest } => (true, self.scale.show(1.0 - smallest)),
         };
-        let unit = match (self.unit, range.unit()) {
+        let unit = match (self.unit, table_unit) {
             (Some(unit), _) => Cow::Borrowed(unit),
             (None, "") => Cow::Borrowed(""),
             (None, unit) => Cow::Owned(format!(" {unit}")),
@@ -772,6 +792,21 @@ impl Dial {
     }
 }
 
+/// The numeric range of the field `key` in `ranges` and its unit, a `[drift]` field's among them.
+fn field<'a>(ranges: &'a Ranges, key: &str) -> Option<(&'a Number, &'static str)> {
+    if let Some(name) = key.strip_prefix("drift.") {
+        let drift = ranges.drift();
+        return match name {
+            "wander_frac" => Some((&drift.wander_frac, "")),
+            "speed_hz" => Some((&drift.speed_hz, "Hz")),
+            "jog_hz" => Some((&drift.jog_hz, "Hz")),
+            _ => None,
+        };
+    }
+    let range = ranges.get(key)?;
+    Some((range.number()?, range.unit()))
+}
+
 /// Every knob of the panels over a field of the range table, the processor's radii in pixels of a frame one pixel wide.
 #[must_use]
 pub fn dials() -> Vec<Dial> {
@@ -785,6 +820,7 @@ pub fn dials() -> Vec<Dial> {
     dials.extend(isp::Field::ALL.map(isp::Field::dial));
     dials.extend(memory::DIALS);
     dials.extend(rail::DIALS);
+    dials.extend(drift::DIALS);
     dials
 }
 
@@ -797,13 +833,17 @@ pub struct Drawn {
     pub knob: Knob,
 }
 
-/// What a block header's dice or reset asked for.
+/// What a block header's dice or reset asked for, or the drift panel's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ask {
     /// Roll the block anew at the bench's severity band.
     Roll(Block),
     /// Switch the block off and return it to the panel's fresh values.
     Reset(Block),
+    /// Roll the bender's hands anew at the bench's severity band.
+    RollHands,
+    /// Take the hands off the knobs and return them to the panel's fresh values.
+    ResetHands,
 }
 
 /// What the panels share in one pass: the range table, the band, the block to reveal.
@@ -1163,24 +1203,34 @@ pub fn block_header(
 
 /// A block's dice and reset, after its title; a click is recorded on the bench.
 fn tools(ui: &mut Ui, bench: &mut Bench<'_>, block: Block) {
+    tools_for(
+        ui,
+        bench,
+        block.subject(),
+        Ask::Roll(block),
+        Ask::Reset(block),
+    );
+}
+
+/// A die and a reset for `subject`, after a title; a click leaves `roll` or `reset` on the bench.
+pub fn tools_for(ui: &mut Ui, bench: &mut Bench<'_>, subject: &str, roll: Ask, reset: Ask) {
     ui.spacing_mut().item_spacing.x = theme::GRID * 0.5;
-    let subject = block.subject();
-    let roll = format!(
+    let roll_hover = format!(
         "Roll {subject} anew at the {} severity; everything else stays as it is",
         bench.band()
     );
-    if dice(ui, &roll).clicked() {
-        bench.ask(Ask::Roll(block));
+    if dice(ui, &roll_hover).clicked() {
+        bench.ask(roll);
     }
-    let reset = format!(
+    let reset_hover = format!(
         "Reset {subject}: switched off and back to the panel's fresh values, its section out of the preset"
     );
     if ui
         .add(Button::new("↺").small())
-        .on_hover_text(reset)
+        .on_hover_text(reset_hover)
         .clicked()
     {
-        bench.ask(Ask::Reset(block));
+        bench.ask(reset);
     }
 }
 

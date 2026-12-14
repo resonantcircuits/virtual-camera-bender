@@ -29,6 +29,13 @@
 //! frame 0 of a fresh simulator, byte for byte what `vcb render` writes for the same
 //! input and preset.
 //!
+//! A job carries its frame's time into the video, `index / fps`, or 0 for a still.
+//! Before the frame the simulator moves the knobs to where the preset's `[drift]`
+//! holds them at that time ([`Simulator::drift_to`]), as `vcb render-video` does, and
+//! the [`Output`] carries where they were held ([`Hold`]). The held values depend on
+//! the time alone, so a scrub to a frame, a preview of it and play through it hold the
+//! knobs alike; at time 0 they are the preset's own.
+//!
 //! The gallery's [`Thumbnail`]s go to the same worker as [`Request::Thumbnail`], in
 //! the worker's [`Lane::Background`]: they wait in order and run one at a time, only
 //! while no preview or full render waits, so a thumbnail delays a render by at most
@@ -36,7 +43,8 @@
 //! does, to [`GALLERY_LONG_EDGE`] pixels, and renders frame 0 of a fresh simulator at
 //! match-input resolution (at a shorter `long_edge` of the preset's, that size), which
 //! is dropped afterwards: the frame `vcb render` computes for the reduced scene, and
-//! the running simulators never see it.
+//! the running simulators never see it. A thumbnail shows a preset file of the gallery
+//! or a candidate of its lab, a preset that exists only in memory ([`Subject`]).
 
 use std::any::Any;
 use std::collections::VecDeque;
@@ -55,7 +63,6 @@ use vcb_core::preset::Resolution;
 use vcb_core::scene::Channel;
 use vcb_core::{Camera, Frame, Preset, Reconfigured, Scene, Simulator, Timing};
 
-use crate::presets::Entry;
 use crate::viewport;
 
 /// Long edge of a preview render in pixels.
@@ -86,6 +93,19 @@ pub struct Job {
     pub preview: bool,
     /// How often the UI has asked to power-cycle the camera; a new count resets both simulators.
     pub power_cycle: u64,
+    /// The frame's time into the video in seconds, where the preset's hands hold the knobs; 0 for a still.
+    pub time_s: f64,
+}
+
+/// Where the preset's `[drift]` held the knobs for a frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hold {
+    /// The frame's time into the video, in seconds.
+    pub time_s: f64,
+    /// The preset as set, the centre of the hands' wander.
+    pub set: Preset,
+    /// The preset as the hands held it for the frame.
+    pub held: Preset,
 }
 
 /// A finished render.
@@ -101,6 +121,8 @@ pub struct Output {
     pub index: u64,
     /// What configuring the simulator for this job kept; [`Reconfigured::Rebuilt`] for a new one.
     pub reconfigured: Reconfigured,
+    /// Where the preset's hands held the knobs, if its `[drift]` moves anything.
+    pub hold: Option<Hold>,
     /// Wall-clock time of the render, configuring the simulator included.
     pub elapsed: Duration,
 }
@@ -113,6 +135,7 @@ impl Debug for Output {
             .field("sensor", &self.sensor)
             .field("index", &self.index)
             .field("reconfigured", &self.reconfigured)
+            .field("hold", &self.hold)
             .field("elapsed", &self.elapsed)
             .finish_non_exhaustive()
     }
@@ -129,14 +152,25 @@ pub struct Reply {
     pub outcome: Result<Output, String>,
 }
 
+/// The preset a thumbnail shows: a file of the preset folder, or a candidate of the lab.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Subject {
+    /// The preset file at this path.
+    File(PathBuf),
+    /// The lab's candidate of this number, a preset that exists only in memory.
+    Candidate(u64),
+}
+
 /// A gallery thumbnail to render: a preset on a reduced copy of the scene.
 #[derive(Debug, Clone)]
 pub struct Thumbnail {
     /// The gallery's number of the request, which the reply carries back.
     pub ticket: u64,
-    /// The preset file the thumbnail shows.
-    pub entry: Entry,
-    /// The preset as read from the file.
+    /// The preset the thumbnail shows.
+    pub subject: Subject,
+    /// The preset's name, for the log.
+    pub name: String,
+    /// The preset, as read from its file or as rolled.
     pub preset: Preset,
     /// The camera the preset names.
     pub camera: Arc<Camera>,
@@ -151,8 +185,8 @@ pub struct Thumbnail {
 pub struct ThumbnailReply {
     /// The ticket of the request.
     pub ticket: u64,
-    /// The preset file the thumbnail shows.
-    pub path: PathBuf,
+    /// The preset the thumbnail shows.
+    pub subject: Subject,
     /// The camera it was rendered through.
     pub camera: String,
     /// The scene generation of the request.
@@ -538,7 +572,7 @@ impl Renderer {
         match &outcome {
             Ok(output) => tracing::info!(
                 name: "app.thumbnail.done",
-                preset = %job.entry.name,
+                preset = %job.name,
                 width = output.frame.width(),
                 height = output.frame.height(),
                 elapsed_ms = output.elapsed.as_secs_f64() * 1e3,
@@ -546,14 +580,14 @@ impl Renderer {
             ),
             Err(message) => tracing::warn!(
                 name: "app.thumbnail.failed",
-                preset = %job.entry.name,
+                preset = %job.name,
                 error = %message,
                 "thumbnail failed"
             ),
         }
         ThumbnailReply {
             ticket: job.ticket,
-            path: job.entry.path.clone(),
+            subject: job.subject.clone(),
             camera: job.preset.camera.clone(),
             scene_generation: job.scene_generation,
             outcome,
@@ -580,6 +614,7 @@ impl Renderer {
             sensor,
             index: 0,
             reconfigured: Reconfigured::Rebuilt,
+            hold: None,
             elapsed: started.elapsed(),
         })
     }
@@ -666,6 +701,21 @@ impl Renderer {
         };
         let size = (scene.width(), scene.height());
         let (live, reconfigured) = Live::configure(slot, &job.camera, &preset, size)?;
+        let moved = live
+            .simulator
+            .drift_to(job.time_s)
+            .map_err(|error| format!("cannot move the knobs to {} s: {error}", job.time_s))?;
+        let reconfigured = merge(reconfigured, moved);
+        let hold = live
+            .simulator
+            .preset()
+            .drift
+            .is_some_and(|drift| !drift.is_inert())
+            .then(|| Hold {
+                time_s: job.time_s,
+                set: live.simulator.preset().clone(),
+                held: live.simulator.held().clone(),
+            });
         let timing = live.simulator.timing();
         let sensor = [timing.sensor_width, timing.sensor_height];
         let index = live.frames;
@@ -678,6 +728,7 @@ impl Renderer {
             sensor,
             index,
             reconfigured,
+            hold,
             elapsed: started.elapsed(),
         })
     }

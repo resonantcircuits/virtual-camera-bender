@@ -985,6 +985,7 @@ fn bent_job() -> Job {
         preset,
         preview: false,
         power_cycle: 0,
+        time_s: 0.0,
     }
 }
 

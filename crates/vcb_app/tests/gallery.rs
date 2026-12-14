@@ -20,7 +20,7 @@ use vcb_app::app::{App, Setup};
 use vcb_app::gallery::Gallery;
 use vcb_app::presets::{self, Entry};
 use vcb_app::render::{
-    self, GALLERY_LONG_EDGE, Job, Lane, PREVIEW_LONG_EDGE, Renderer, Thumbnail, Worker,
+    self, GALLERY_LONG_EDGE, Job, Lane, PREVIEW_LONG_EDGE, Renderer, Subject, Thumbnail, Worker,
 };
 use vcb_core::preset::Resolution;
 use vcb_core::{Camera, Frame, Preset, Scene, Simulator, Timing};
@@ -572,10 +572,8 @@ fn thumbnail(name: &str, scene: &Arc<Scene>) -> Thumbnail {
     let path = root().join("presets").join(format!("{name}.toml"));
     Thumbnail {
         ticket: 1,
-        entry: Entry {
-            name: name.to_owned(),
-            path: path.clone(),
-        },
+        subject: Subject::File(path.clone()),
+        name: name.to_owned(),
         preset: presets::load_preset(&path).expect("shipped"),
         camera: camera(),
         scene: Arc::clone(scene),
@@ -594,6 +592,7 @@ fn a_thumbnail_is_frame_zero_of_a_fresh_camera_and_leaves_the_running_one_alone(
         preset: job.preset.clone(),
         preview: true,
         power_cycle: 0,
+        time_s: 0.0,
     };
     let mut renderer = Renderer::default();
     let before = renderer
@@ -604,8 +603,8 @@ fn a_thumbnail_is_frame_zero_of_a_fresh_camera_and_leaves_the_running_one_alone(
 
     let reply = renderer.thumbnail(&job);
     assert_eq!(
-        (reply.ticket, reply.path.as_path(), reply.scene_generation),
-        (1, job.entry.path.as_path(), 1),
+        (&reply.ticket, &reply.subject, reply.scene_generation),
+        (&1, &job.subject, 1),
         "the reply names its request"
     );
     let output = reply.outcome.expect("the thumbnail renders");
@@ -753,7 +752,7 @@ fn the_cache_keeps_thumbnails_per_file_and_scene() {
     let job = gallery
         .next_request(&camera, &scene)
         .expect("the changed file is rendered again");
-    assert_eq!(job.entry, entry("a520-warm"));
+    assert_eq!(job.subject, Subject::File(entry("a520-warm").path));
     assert_eq!(job.preset.seed, 9, "from the file as it is now");
     let mut stale = renderer.thumbnail(&job);
     stale.ticket -= 1;

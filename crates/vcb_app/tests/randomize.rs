@@ -23,7 +23,7 @@ use vcb_core::isp::{AeMode, WbMode};
 use vcb_core::preset::{
     AddressFault, DataFault, FaultKind, IspOverride, MemoryBend, OpticsBend, Resolution, SensorBend,
 };
-use vcb_core::random::{self, Band, Family, Ranges, Scale, Section};
+use vcb_core::random::{self, Band, Family, Number, Ranges, Scale, Section};
 use vcb_core::{Camera, Frame, Preset};
 
 fn root() -> &'static Path {
@@ -287,13 +287,28 @@ fn every_knob() -> Preset {
     preset
 }
 
-/// The numeric fields of the range table.
+/// The fields of the `[drift]` section, whose ranges the table holds apart from its sections.
+const DRIFT_KEYS: [&str; 3] = ["drift.wander_frac", "drift.speed_hz", "drift.jog_hz"];
+
+/// The numeric fields of the range table, the `[drift]` section's among them.
 fn numeric_keys(ranges: &Ranges) -> BTreeSet<&'static str> {
     ranges
         .iter()
         .filter(|range| range.number().is_some())
         .map(random::Range::key)
+        .chain(DRIFT_KEYS)
         .collect()
+}
+
+/// The numeric range of the field `key`: the table's, or for `[drift]` its drift ranges.
+fn number(ranges: &Ranges, key: &str) -> Option<Number> {
+    let drift = ranges.drift();
+    match key {
+        "drift.wander_frac" => Some(drift.wander_frac),
+        "drift.speed_hz" => Some(drift.speed_hz),
+        "drift.jog_hz" => Some(drift.jog_hz),
+        _ => ranges.get(key).and_then(random::Range::number).copied(),
+    }
 }
 
 #[test]
@@ -311,12 +326,8 @@ fn every_knob_the_panels_draw_reads_its_range_from_the_table() {
 
     let mut seen = BTreeSet::new();
     for knob in &drawn {
-        let range = ranges
-            .get(knob.key)
-            .unwrap_or_else(|| panic!("the knob {} has a range in the table", knob.key));
-        let number = range
-            .number()
-            .unwrap_or_else(|| panic!("{} is a numeric field", knob.key));
+        let number = number(&ranges, knob.key)
+            .unwrap_or_else(|| panic!("the knob {} has a numeric range in the table", knob.key));
         // The knob's travel, taken back to the file's units, is the table's.
         let ends = [
             knob.knob.scale.store(*knob.knob.range.start()),
@@ -373,10 +384,7 @@ fn the_panels_dials_name_every_numeric_field_and_nothing_else() {
     let named: BTreeSet<&str> = panels::dials().iter().map(|dial| dial.key).collect();
     for dial in panels::dials() {
         assert!(
-            ranges
-                .get(dial.key)
-                .and_then(random::Range::number)
-                .is_some(),
+            number(&ranges, dial.key).is_some(),
             "{} names a numeric field of the table",
             dial.key
         );
@@ -557,6 +565,7 @@ fn every_section_has_a_block_and_every_block_rolls_in_every_band() {
                     scope: Scope::Block(block),
                     band,
                     seed,
+                    hands: false,
                 };
                 let rolled = roll::roll(&bare, &camera, &request);
                 assert!(
@@ -583,6 +592,7 @@ fn a_blocks_dice_changes_its_own_fields_and_nothing_else() {
                         scope: Scope::Block(block),
                         band,
                         seed,
+                        hands: false,
                     };
                     let rolled = roll::roll(&base, &camera, &request);
                     assert!(is_on(block, &rolled), "{block:?} {band} {seed} is on");
@@ -612,6 +622,7 @@ fn the_band_and_the_family_reach_the_core() {
                 scope: Scope::Family(family),
                 band,
                 seed: 11,
+                hands: false,
             };
             assert_eq!(
                 roll::roll(&base, &camera, &request),
@@ -623,6 +634,7 @@ fn the_band_and_the_family_reach_the_core() {
             scope: Scope::Camera,
             band,
             seed: 11,
+            hands: false,
         };
         let mut expected = random::roll(&camera, 11, random::Scope::All, band);
         let jpeg = expected.readout.jpeg;
@@ -643,6 +655,7 @@ fn the_band_and_the_family_reach_the_core() {
         scope: Scope::Family(Family::Power),
         band: Band::Wrecked,
         seed: 4,
+        hands: false,
     };
     let next = roll::roll(&rolled, &camera, &request);
     assert!(next.bend.rail.is_some());
@@ -830,6 +843,7 @@ fn the_seed_repeats_the_last_roll_from_the_same_preset() {
             scope: Scope::Family(Family::Memory),
             band: Band::Broken,
             seed: 4242,
+            hands: false,
         },
     );
     assert_eq!(
@@ -1001,6 +1015,7 @@ fn a_rolled_preset_saves_and_loads_as_an_ordinary_preset() {
             scope: Scope::Camera,
             band: Band::Wrecked,
             seed: 31,
+            hands: false,
         },
     );
     let stem = roll::stem(&rolled, 31);

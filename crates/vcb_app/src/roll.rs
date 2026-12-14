@@ -1,14 +1,20 @@
-//! Rolls: a new camera, one family or one block of the preset, drawn by the core's roller.
+//! Rolls: a new camera, one family or one block of the preset, or the bender's hands.
 //!
 //! A [`Request`] names what to roll, the severity band and the seed; [`roll`] turns it
 //! into a preset through [`vcb_core::random`], from the preset under edit. The app
 //! applies the result as it applies any preset, keeps the preset it replaced in its
 //! [`History`] so that "Back" returns to it, and remembers the last request, so the
-//! roll can be repeated with another seed from the same preset ([`Last`]).
+//! roll can be repeated with another seed from the same preset ([`Last`]). The lab's
+//! candidates in the gallery are rolls made ahead, applied through the same path.
 //!
 //! A new camera keeps what belongs to the session rather than to the bender's
 //! circuits: the readout's mode, resolution, long edge and orientation and the
-//! scene's settings; the JPEG quality, the processor's, is rolled. A family roll keeps
+//! scene's settings; the JPEG quality, the processor's, is rolled. A new camera of one
+//! family, which the lab offers, is the core's roll of that family alone on a clean
+//! camera and keeps the session as a new camera does. While a video is loaded the app
+//! asks a new camera for the bender's hands too ([`Request::hands`]): a `[drift]`
+//! rolled with the camera's seed and band ([`random::roll_drift`]); for a still it has
+//! none. The hands' own roll ([`Scope::Hands`]) changes `[drift]` alone. A family roll keeps
 //! every other section and the seed; a rolled camera's description, which names its
 //! sections after its name, is written anew. A block's roll changes the block's fields
 //! alone and leaves every other byte of the preset, the description included. Two
@@ -39,10 +45,14 @@ pub const HISTORY: usize = 64;
 pub enum Scope {
     /// A whole new camera: an archetype's sections and a name.
     Camera,
+    /// A new camera of one family's sections alone, with a name, as `vcb roll --family` makes.
+    FamilyCamera(Family),
     /// One family's sections, the rest kept.
     Family(Family),
     /// One block of the panels, every other byte kept.
     Block(Block),
+    /// The bender's hands during a video, `[drift]`, every other byte kept.
+    Hands,
 }
 
 impl Scope {
@@ -51,8 +61,10 @@ impl Scope {
     pub fn noun(self) -> String {
         match self {
             Self::Camera => "a new camera".to_owned(),
+            Self::FamilyCamera(family) => format!("a new camera of the {} family", family.name()),
             Self::Family(family) => format!("the {} family", family.name()),
             Self::Block(block) => block.subject().to_owned(),
+            Self::Hands => "the bender's hands".to_owned(),
         }
     }
 }
@@ -66,6 +78,11 @@ pub struct Request {
     pub band: Band,
     /// The roll's seed; the same seed, scope, band and preset give the same result.
     pub seed: u64,
+    /// Whether a new camera also takes the bender's hands, `[drift]`, as for a video.
+    ///
+    /// Only a new camera, of every family or of one, reads it; the app sets it while a
+    /// video is loaded.
+    pub hands: bool,
 }
 
 impl Request {
@@ -75,11 +92,22 @@ impl Request {
         Self { seed, ..self }
     }
 
-    /// A line for the status bar: `"Rolled a new camera, broken, seed 4211"`.
+    /// Whether the roll makes a new camera, of every family or of one.
+    #[must_use]
+    pub fn is_camera(&self) -> bool {
+        matches!(self.scope, Scope::Camera | Scope::FamilyCamera(_))
+    }
+
+    /// A line for the status bar: `"Rolled a new camera with the bender's hands, broken, seed 4211"`.
     #[must_use]
     pub fn summary(&self) -> String {
+        let hands = if self.hands && self.is_camera() {
+            " with the bender's hands"
+        } else {
+            ""
+        };
         format!(
-            "Rolled {}, {}, seed {}",
+            "Rolled {}{hands}, {}, seed {}",
             self.scope.noun(),
             self.band,
             self.seed
@@ -94,14 +122,20 @@ impl Request {
 /// too narrow for its selector banks) comes back as it was.
 #[must_use]
 pub fn roll(preset: &Preset, camera: &Camera, request: &Request) -> Preset {
-    let Request { scope, band, seed } = *request;
+    let Request {
+        scope,
+        band,
+        seed,
+        hands,
+    } = *request;
     match scope {
-        Scope::Camera => {
-            let mut rolled = random::roll(camera, seed, Whole::All, band);
-            let jpeg = rolled.readout.jpeg;
-            rolled.readout = preset.readout;
-            rolled.readout.jpeg = jpeg;
-            rolled.scene = preset.scene;
+        Scope::Camera => new_camera(preset, camera, Whole::All, band, seed, hands),
+        Scope::FamilyCamera(family) => {
+            new_camera(preset, camera, Whole::Family(family), band, seed, hands)
+        }
+        Scope::Hands => {
+            let mut rolled = preset.clone();
+            rolled.drift = Some(random::roll_drift(seed, band));
             rolled
         }
         Scope::Family(family) => {
@@ -113,6 +147,26 @@ pub fn roll(preset: &Preset, camera: &Camera, request: &Request) -> Preset {
         }
         Scope::Block(block) => roll_block(preset, camera, block, band, seed),
     }
+}
+
+/// A new camera covering `whole` from `seed` within `band`, with `preset`'s readout and scene.
+///
+/// With `hands` it takes the bender's hands rolled from the same seed and band.
+fn new_camera(
+    preset: &Preset,
+    camera: &Camera,
+    whole: Whole,
+    band: Band,
+    seed: u64,
+    hands: bool,
+) -> Preset {
+    let mut rolled = random::roll(camera, seed, whole, band);
+    let jpeg = rolled.readout.jpeg;
+    rolled.readout = preset.readout;
+    rolled.readout.jpeg = jpeg;
+    rolled.scene = preset.scene;
+    rolled.drift = hands.then(|| random::roll_drift(seed, band));
+    rolled
 }
 
 /// Rolls `block` of `preset`, its own fields only, trying the next seeds until they are set.
@@ -223,6 +277,33 @@ fn take_section(section: Section, rolled: &Preset, preset: &Preset) -> Preset {
         }
     }
     next
+}
+
+/// The name of a severity band on the Randomize bar and the lab's row.
+#[must_use]
+pub fn band_title(band: Band) -> &'static str {
+    match band {
+        Band::Gentle => "Gentle",
+        Band::Broken => "Broken",
+        Band::Wrecked => "Wrecked",
+        Band::Explore => "Explore",
+    }
+}
+
+/// The name of a family on the Randomize bar and in the lab's family picker.
+#[must_use]
+pub fn family_title(family: Family) -> &'static str {
+    match family {
+        Family::Optics => "Optics",
+        Family::Sensor => "Sensor",
+        Family::Readout => "Readout",
+        Family::Afe => "AFE",
+        Family::Bus => "Bus",
+        Family::Clock => "Clock",
+        Family::Power => "Power",
+        Family::Memory => "Memory",
+        Family::Processor => "Processor",
+    }
 }
 
 /// The name the preset picker shows for a rolled camera: its file stem, `a520-dusty-box-41`.
