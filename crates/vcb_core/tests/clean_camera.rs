@@ -5,6 +5,7 @@
 use vcb_core::adc::Codes;
 use vcb_core::codec::Quality;
 use vcb_core::isp::{self, AeMode, Demosaic, Raw, Tone};
+use vcb_core::math;
 use vcb_core::power::Rail;
 use vcb_core::preset::{Mode, Resolution, SensorOverride};
 use vcb_core::readout::{Direction, Layout};
@@ -97,9 +98,9 @@ fn smooth_scene(width: u32, height: u32) -> Vec<u8> {
     let tau = std::f64::consts::TAU;
     image(width, height, |x, y| {
         [
-            0.5 + 0.35 * (tau * x / w + 0.3).sin(),
-            0.5 + 0.35 * (tau * y / h + 1.1).sin(),
-            0.5 + 0.3 * (2.0 * tau * (x + y) / (w + h) + 2.0).sin(),
+            0.5 + 0.35 * math::sin(tau * x / w + 0.3),
+            0.5 + 0.35 * math::sin(tau * y / h + 1.1),
+            0.5 + 0.3 * math::sin(2.0 * tau * (x + y) / (w + h) + 2.0),
         ]
     })
 }
@@ -108,12 +109,12 @@ fn smooth_scene(width: u32, height: u32) -> Vec<u8> {
 fn textured_scene(width: u32, height: u32) -> Vec<u8> {
     let w = f64::from(width);
     let hash = |x: f64, y: f64, k: f64| {
-        ((x * 12.9898 + y * 78.233 + k * 37.719).sin() * 43_758.545)
+        (math::sin(x * 12.9898 + y * 78.233 + k * 37.719) * 43_758.545)
             .fract()
             .abs()
     };
     image(width, height, |x, y| {
-        let base = 0.35 + 0.25 * (x / w) + 0.2 * (0.15 * x).sin() * (0.11 * y).cos();
+        let base = 0.35 + 0.25 * (x / w) + 0.2 * math::sin(0.15 * x) * math::cos(0.11 * y);
         let luma = 0.12 * (hash(x, y, 1.0) - 0.5);
         let tint = [hash(x, y, 2.0), hash(x, y, 3.0), hash(x, y, 4.0)].map(|t| 0.10 * (t - 0.5));
         [
@@ -133,10 +134,10 @@ fn psnr(a: &[u8], b: &[u8]) -> f64 {
     let mse = a
         .iter()
         .zip(b)
-        .map(|(&p, &q)| (f64::from(p) - f64::from(q)).powi(2))
+        .map(|(&p, &q)| math::powi(f64::from(p) - f64::from(q), 2))
         .sum::<f64>()
         / a.len() as f64;
-    10.0 * (255.0f64.powi(2) / mse.max(1e-12)).log10()
+    10.0 * math::log10(math::powi(255.0f64, 2) / mse.max(1e-12))
 }
 
 /// BT.601 luma and chroma planes of interleaved RGB bytes.
@@ -157,7 +158,7 @@ fn mean(values: &[f64]) -> f64 {
 
 fn std_dev(values: &[f64]) -> f64 {
     let m = mean(values);
-    (values.iter().map(|v| (v - m).powi(2)).sum::<f64>() / values.len() as f64).sqrt()
+    (values.iter().map(|v| math::powi(v - m, 2)).sum::<f64>() / values.len() as f64).sqrt()
 }
 
 /// Mean standard deviation within 16 by 16 tiles: contrast without slow gradients.
@@ -180,7 +181,7 @@ fn local_contrast(plane: &[f64], width: usize) -> f64 {
 fn horizontal_detail(plane: &[f64], width: usize) -> f64 {
     plane
         .chunks_exact(width)
-        .flat_map(|row| row.windows(2).map(|pair| (pair[1] - pair[0]).powi(2)))
+        .flat_map(|row| row.windows(2).map(|pair| math::powi(pair[1] - pair[0], 2)))
         .sum()
 }
 
@@ -190,7 +191,7 @@ fn empty_coefficients(plane: &[f64], width: usize, offset: usize) -> f64 {
     let height = plane.len() / width;
     let basis = |k: usize, n: usize| {
         let c = if k == 0 { (0.125f64).sqrt() } else { 0.5 };
-        c * ((2 * n + 1) as f64 * k as f64 * std::f64::consts::PI / 16.0).cos()
+        c * math::cos((2 * n + 1) as f64 * k as f64 * std::f64::consts::PI / 16.0)
     };
     let (mut empty, mut total) = (0usize, 0usize);
     for by in (offset..height - 7).step_by(8) {
@@ -468,8 +469,8 @@ fn movie_smear_lifts_the_columns_of_a_bright_bar_and_stills_do_not_smear() {
     let electrons = f64::from(radiance) * f64::from(params.white_e());
     let column_mean = electrons * bar_y.len() as f64 / f64::from(height);
     let readout_s = f64::from(t.rows_read) * t.line_period_s;
-    let expected =
-        10f64.powf(-40.0 / 20.0) / 0.1 * column_mean * readout_s / f64::from(params.exposure_s);
+    let expected = math::powf(10f64, -40.0 / 20.0) / 0.1 * column_mean * readout_s
+        / f64::from(params.exposure_s);
     for x in 0..width {
         let in_bar = bar_x.contains(&x);
         let column: Vec<f64> = (0..height)
@@ -817,7 +818,7 @@ fn the_lens_darkens_the_corners_by_its_falloff_in_stops() {
     let green = out.plane(Channel::Green);
     let centre = green.get(width / 2, height / 2);
     let corner = green.get(0, 0);
-    let stops = (centre / corner).log2();
+    let stops = math::log2(centre / corner);
     assert!(
         (stops - camera.lens.vignette_stops as f32).abs() < 0.03,
         "corner falls off {stops:.3} stops"
@@ -946,7 +947,7 @@ fn demosaic_keeps_flat_fields_flat_and_malvar_cuts_edge_colour() {
                     .iter()
                     .map(|p| {
                         let [r, g, b] = [p[0], p[1], p[2]].map(f64::from);
-                        (r - g).powi(2) + (b - g).powi(2)
+                        math::powi(r - g, 2) + math::powi(b - g, 2)
                     })
                     .sum::<f64>()
             })

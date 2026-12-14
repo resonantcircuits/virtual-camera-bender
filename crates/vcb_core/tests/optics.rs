@@ -5,6 +5,7 @@
 #![cfg(all(feature = "serde", feature = "test-util"))]
 
 use vcb_core::isp::{AeMode, WbMode};
+use vcb_core::math;
 use vcb_core::preset::{IspOverride, Mode, OpticsBend, Resolution};
 use vcb_core::scene::{self, Channel, Optics};
 use vcb_core::{Camera, Frame, Preset, Reconfigured, Scene, Simulator, Timing};
@@ -133,7 +134,7 @@ fn luminance(rgb: [f64; 3]) -> f64 {
         if v <= 0.040_45 {
             v / 12.92
         } else {
-            ((v + 0.055) / 1.055).powf(2.4)
+            math::powf((v + 0.055) / 1.055, 2.4)
         }
     };
     0.2126 * decode(rgb[0]) + 0.7152 * decode(rgb[1]) + 0.0722 * decode(rgb[2])
@@ -327,7 +328,7 @@ fn scene_auto_exposure_takes_back_the_extra_light() {
         let preset = with_isp(with_optics(still(), pulled(1.0)), isp);
         let mut bent = build(camera.clone(), preset, WIDTH, HEIGHT);
         let after = luminance(mean_rgb(bent.frame(&card, 0), 0..HEIGHT));
-        ((after / before).log2(), bent.exposure_scale())
+        (math::log2(after / before), bent.exposure_scale())
     };
     let (fixed, _) = stops(IspOverride::default());
     assert!(
@@ -442,7 +443,7 @@ fn the_defocus_spreads_a_point_of_nir_as_a_gaussian() {
         };
         let centre = nir(cx, cy);
         for (dx, dy) in [(1, 0), (2, 0), (0, 3), (2, 2), (4, 1)] {
-            let expected = (-f64::from(dx * dx + dy * dy) / (2.0 * sigma_px * sigma_px)).exp();
+            let expected = math::exp(-f64::from(dx * dx + dy * dy) / (2.0 * sigma_px * sigma_px));
             let ratio = nir(cx + dx, cy + dy) / centre;
             assert!(
                 (ratio - expected).abs() < 2e-3 * expected.max(0.05),

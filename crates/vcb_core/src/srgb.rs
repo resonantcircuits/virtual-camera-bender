@@ -1,5 +1,7 @@
 //! The sRGB transfer function (IEC 61966-2-1) between encoded values and linear light.
 
+use crate::math;
+
 /// Linear-light value below which the sRGB curve is a straight line.
 const LINEAR_KNEE: f32 = 0.003_130_8;
 
@@ -11,7 +13,7 @@ pub(crate) fn decode(encoded: f32) -> f32 {
     if encoded <= ENCODED_KNEE {
         encoded / 12.92
     } else {
-        ((encoded + 0.055) / 1.055).powf(2.4)
+        math::powf((encoded + 0.055) / 1.055, 2.4)
     }
 }
 
@@ -21,7 +23,7 @@ pub(crate) fn encode(linear: f32) -> f32 {
     if linear <= LINEAR_KNEE {
         linear * 12.92
     } else {
-        1.055f32.mul_add(linear.powf(1.0 / 2.4), -0.055)
+        1.055f32.mul_add(math::powf(linear, 1.0 / 2.4), -0.055)
     }
 }
 

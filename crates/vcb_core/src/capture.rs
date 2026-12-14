@@ -144,6 +144,7 @@ use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 
 use crate::adc::Codes;
+use crate::math;
 use crate::noise;
 use crate::power::Rail;
 use crate::preset::ReclockBend;
@@ -341,7 +342,7 @@ impl Params {
         let f1_hz = self.bend.drift_hz;
         let first = cycles[0] + self.drift_offset[0] + f1_hz * t_s;
         let second = cycles[1] + self.drift_offset[1] + f1_hz * DRIFT_RATIO * t_s;
-        f64::midpoint((TAU * first).sin(), (TAU * second).sin())
+        f64::midpoint(math::sin(TAU * first), math::sin(TAU * second))
     }
 
     /// Returns the TG's frequency over the processor's at time `u` on a rail of `rail_v`.

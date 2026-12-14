@@ -7,6 +7,7 @@
 use vcb_core::adc::Codes;
 use vcb_core::bus::{self, Target};
 use vcb_core::isp::{self, Raw};
+use vcb_core::math;
 use vcb_core::power::{self, Rail};
 use vcb_core::preset::{Mode, Orientation, RailBend, Resolution};
 use vcb_core::readout::{Direction, Layout};
@@ -223,7 +224,7 @@ fn a_spike_recovers_with_the_rc_time_constant() {
             }
             // Lines `line + 1` and `line + 2` start after the spike's end.
             let (first, second) = (rail_v - starts[line + 1], rail_v - starts[line + 2]);
-            let expected = (-line_s / tau_s).exp();
+            let expected = math::exp(-line_s / tau_s);
             assert!(
                 (second / first - expected).abs() < 1e-9,
                 "frame {index}, line {line}: the deviation falls by {} per line, not {expected}",
@@ -526,7 +527,7 @@ fn the_bends_own_current_loads_the_rail_one_frame_later() {
     let drawn_ma = sim.bus_state().line_current_ma.clone();
     sim.frame(&scene, 1);
     let (params, _) = rail_params(&preset, SMALL);
-    let decay = (-params.line_period_s / params.tau_s()).exp();
+    let decay = math::exp(-params.line_period_s / params.tau_s());
     let rail = sim.rail();
     for (line, &ma) in (0..rail.lines()).zip(&drawn_ma) {
         let settled_v = camera.power.rail_v - 20.0 * f64::from(ma) * 1e-3;
@@ -706,7 +707,7 @@ fn the_ripple_reaches_the_rail_through_the_rc_filter_and_runs_on() {
     let bus = bus::State::default();
     power::track(Some(&params), &mut state, &bus, 0, &mut rail);
     let omega_tau = std::f64::consts::TAU * 300.0 * params.tau_s();
-    let amplitude_v = 0.1 / omega_tau.hypot(1.0);
+    let amplitude_v = 0.1 / math::hypot(omega_tau, 1.0);
     let settled = &rail.lines_v()[200..];
     let high = settled.iter().map(|v| v[0]).fold(f64::MIN, f64::max) - camera.power.rail_v;
     let low = settled.iter().map(|v| v[0]).fold(f64::MAX, f64::min) - camera.power.rail_v;

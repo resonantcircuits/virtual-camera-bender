@@ -132,6 +132,7 @@ mod optics;
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 
+use crate::math;
 use crate::plane::Plane;
 use crate::resample::{self, Turn};
 use crate::{Camera, Error, Preset, Scene, Timing, colour};
@@ -300,7 +301,7 @@ impl Vignette {
     fn new(stops: f32, width: u32, height: u32) -> Self {
         let (cx, cy) = (0.5 * width as f32, 0.5 * height as f32);
         Self {
-            tan_sq: 2f32.powf(0.5 * stops) - 1.0,
+            tan_sq: math::powf(2f32, 0.5 * stops) - 1.0,
             cx,
             cy,
             inv_diagonal_sq: 1.0 / cx.mul_add(cx, cy * cy),

@@ -44,6 +44,7 @@ use divan::counter::BytesCount;
 use vcb_core::adc::{self, Codes};
 use vcb_core::afe::{self, Analog};
 use vcb_core::isp::{self, Raw};
+use vcb_core::math;
 use vcb_core::power::{self, Rail};
 use vcb_core::preset::{
     AddressFault, DataFault, FaultKind, MemoryBend, Mode, Resolution, SerialBend,
@@ -165,7 +166,7 @@ fn input() -> Scene {
                 }
             } else if py < horizon {
                 let t = py / horizon;
-                let glow = 120.0 * (1.0 - (px - sun_x).hypot(py - sun_y) / sun_r).exp();
+                let glow = 120.0 * math::exp(1.0 - math::hypot(px - sun_x, py - sun_y) / sun_r);
                 [
                     130.0f32.mul_add(t, 60.0),
                     105.0f32.mul_add(t, 110.0),

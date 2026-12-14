@@ -4,6 +4,7 @@
 //! cos((2y + 1) v pi / 16)` with `C(0) = 1 / sqrt(2)`, is the orthonormal 2-D DCT-II,
 //! so the inverse is its transpose. Both run separably as two 8 by 8 matrix products.
 
+use crate::math;
 /// An 8 by 8 block of samples or coefficients; `[v][u]` is row `v`, column `u`.
 pub(super) type Block = [[f32; 8]; 8];
 
@@ -24,7 +25,7 @@ impl Dct {
             };
             std::array::from_fn(|n| {
                 let angle = (2 * n + 1) as f64 * k as f64 * std::f64::consts::PI / 16.0;
-                (scale * angle.cos()) as f32
+                (scale * math::cos(angle)) as f32
             })
         });
         Self { m }

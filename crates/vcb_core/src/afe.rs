@@ -253,6 +253,7 @@ use std::fmt::{self, Debug, Formatter};
 #[cfg(feature = "test-util")]
 use std::ops::Range;
 
+use crate::math;
 use crate::noise::{self, Pcg32};
 use crate::power::Rail;
 use crate::readout::{Layout, Stream};
@@ -536,7 +537,7 @@ fn register_code(what: &str, code: f64, bits: u8) -> Result<u32, Error> {
 
 /// Returns the linear gain of `gain_db` decibels.
 fn db_gain(gain_db: f64) -> f64 {
-    10f64.powf(gain_db / 20.0)
+    math::powf(10f64, gain_db / 20.0)
 }
 
 /// Returns the pixel gain register, 0 to 3 for R, Gr, Gb, B, of the photosite at `x`, `y`.
@@ -953,8 +954,8 @@ impl Osc {
     /// Returns a generator of the waveform from `phase` in steps of `step_s` seconds.
     fn sweep(&self, phase: Phase, step_s: f64) -> Sweep {
         let step = self.freq_hz * step_s;
-        let (sin, cos) = (TAU * phase.frac).sin_cos();
-        let (rot_sin, rot_cos) = (TAU * step).sin_cos();
+        let (sin, cos) = math::sin_cos(TAU * phase.frac);
+        let (rot_sin, rot_cos) = math::sin_cos(TAU * step);
         Sweep {
             osc: *self,
             base: phase.cycle,
@@ -1038,7 +1039,7 @@ fn normal_pair(rng: &mut Pcg32) -> (f64, f64) {
         let v = f64::from(rng.next_u32()) * TWO_OVER_2_32 - 1.0;
         let s = u * u + v * v;
         if s > 0.0 && s < 1.0 {
-            let m = (-2.0 * s.ln() / s).sqrt();
+            let m = (-2.0 * math::ln(s) / s).sqrt();
             return (u * m, v * m);
         }
     }
@@ -1066,7 +1067,7 @@ impl ReadNoise {
         // A first-order process with density 2 * 2 white_v^2 T at DC, and so the
         // floor's density at its corner, has variance 2 pi corner T white_v^2.
         let flicker_sigma_v = white_v * (TAU * corner_hz * params.native_pixel_period_s).sqrt();
-        let decay = (-TAU * corner_hz * pixel_s).exp();
+        let decay = math::exp(-TAU * corner_hz * pixel_s);
         Self {
             rng: Pcg32::new(params.seed, index),
             enabled: white_v > 0.0 || flicker_sigma_v > 0.0,
@@ -1092,7 +1093,7 @@ impl ReadNoise {
     /// Advances the flicker process over a blanking interval with its exact transition.
     fn skip(&mut self, duration_s: f64) {
         if self.flicker_sigma_v > 0.0 {
-            let decay = (-TAU * self.corner_hz * duration_s).exp();
+            let decay = math::exp(-TAU * self.corner_hz * duration_s);
             let (kick, _) = normal_pair(&mut self.rng);
             self.flicker_v =
                 self.flicker_v * decay + self.flicker_sigma_v * (1.0 - decay * decay).sqrt() * kick;
@@ -1110,7 +1111,7 @@ fn stretch_periods(rng: &mut Pcg32, stay_ln: f64) -> u64 {
     }
     // Inverse CDF of the geometric distribution on {1, 2, ...} from a uniform in (0, 1].
     let unit = (f64::from(rng.next_u32()) + 1.0) * ONE_OVER_2_32;
-    ((unit.ln() / stay_ln).floor() as u64).saturating_add(1)
+    ((math::ln(unit) / stay_ln).floor() as u64).saturating_add(1)
 }
 
 /// The reset gate's pulses over one frame: stretches of sound pulses and runs of missed ones.
@@ -1132,7 +1133,7 @@ impl Resets {
         // and ends with probability 1 / mean in each of its periods.
         let start_p = (gate.drop_hz * pixel_s).min(1.0);
         let mean_px = (gate.hold_s / pixel_s).max(1.0);
-        let stay_ln = [(-start_p).ln_1p(), (-1.0 / mean_px).ln_1p()];
+        let stay_ln = [math::ln_1p(-start_p), math::ln_1p(-1.0 / mean_px)];
         let mut rng = Pcg32::new(gate.seed, index);
         // Without drops the contact is sound: a run in progress ends at once.
         let missed = missed && gate.drop_hz > 0.0;
@@ -1246,7 +1247,7 @@ impl Power {
             uvlo_v: params.uvlo_v,
             code_v: params.code_v,
             restart_s: params.restart_s,
-            restart_decay: (-pixel_s / params.restart_s).exp(),
+            restart_decay: math::exp(-pixel_s / params.restart_s),
             last_v: state.last_v,
             locked: state.locked,
             restart_v: state.restart_v,
@@ -1299,7 +1300,8 @@ impl Power {
     fn blank(&mut self, duration_s: f64, rail_v: f64) {
         if let Some(restart_v) = self.restart_v {
             let settled_v = self.pedestal_v * rail_v / self.nominal_v;
-            let next_v = settled_v + (restart_v - settled_v) * (-duration_s / self.restart_s).exp();
+            let next_v =
+                settled_v + (restart_v - settled_v) * math::exp(-duration_s / self.restart_s);
             self.restart_v = ((next_v - settled_v).abs() > RESTART_SETTLED_V).then_some(next_v);
         }
     }
@@ -1361,7 +1363,7 @@ impl<'a> Front<'a> {
         let scale = params.resolution_scale;
         let tau_s = scale / (TAU * params.bandwidth_hz);
         let slew_v_per_s = params.slew_v_per_us * 1e6 / scale;
-        let decay = (-sub_s / tau_s).exp();
+        let decay = math::exp(-sub_s / tau_s);
         let inject = params.inject.as_ref().map(|inject| {
             let osc = Osc {
                 wave: inject.wave,
@@ -1392,7 +1394,7 @@ impl<'a> Front<'a> {
             oversample,
             sub_s,
             tau_s,
-            decay: (decay, decay.powf(f64::from(oversample))),
+            decay: (decay, math::powf(decay, f64::from(oversample))),
             slew_v_per_s,
             sub_slew_v: slew_v_per_s * sub_s,
             lag_sub: params.cds_lag_px * f64::from(oversample),
@@ -1553,7 +1555,7 @@ impl<'a> Front<'a> {
             self.gain * (1.0 + depth * osc.value(osc.phase(start, end_s, end_line)))
         });
         let target_v = input * gain;
-        let next = target_v + (self.node_v - target_v) * (-duration_s / self.tau_s).exp();
+        let next = target_v + (self.node_v - target_v) * math::exp(-duration_s / self.tau_s);
         let limit = self.slew_v_per_s * duration_s;
         self.node_v += (next - self.node_v).clamp(-limit, limit);
     }

@@ -18,6 +18,10 @@ serde = ["dep:serde"]
 test-util = []
 
 [dependencies]
+# Transcendental maths that rounds the same on every platform (`vcb_core::math`).
+# `arch` lets libm use the hardware's sqrt, fma and rint, which are exactly rounded,
+# on x86_64 and aarch64; every other routine stays libm's own.
+libm = { workspace = true, features = ["arch"] }
 rayon.workspace = true
 serde = { workspace = true, optional = true, features = ["derive"] }
 tracing.workspace = true

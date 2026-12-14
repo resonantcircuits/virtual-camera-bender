@@ -37,7 +37,7 @@ use eframe::egui::{
     self, Align, Align2, Button, Color32, ComboBox, CornerRadius, Layout, Response, RichText,
     Sense, Slider, SliderClamping, Stroke, StrokeKind, TextStyle, Ui, WidgetInfo,
 };
-use vcb_core::Preset;
+use vcb_core::{Preset, math};
 
 use crate::theme;
 
@@ -658,7 +658,7 @@ pub fn significant(value: f64, digits: u8) -> String {
     if value == 0.0 || !value.is_finite() {
         return format!("{value}");
     }
-    let magnitude = value.abs().log10().floor() as i32;
+    let magnitude = math::log10(value.abs()).floor() as i32;
     let decimals = usize::try_from(i32::from(digits) - 1 - magnitude).unwrap_or(0);
     format!("{value:.decimals$}")
 }

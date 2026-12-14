@@ -3447,6 +3447,7 @@ version = "0.1.0"
 dependencies = [
  "divan",
  "image",
+ "libm",
  "rayon",
  "serde",
  "toml",

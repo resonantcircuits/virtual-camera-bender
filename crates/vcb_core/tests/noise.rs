@@ -1,5 +1,6 @@
 //! Properties of the deterministic noise sources.
 
+use vcb_core::math;
 use vcb_core::noise::{self, Pcg32};
 
 /// Draws `count` random argument tuples `(x, y, salt, seed)` from a fixed stream.
@@ -23,7 +24,7 @@ fn mean_and_variance(values: &[f32]) -> (f64, f64) {
     let mean = values.iter().map(|&v| f64::from(v)).sum::<f64>() / n;
     let variance = values
         .iter()
-        .map(|&v| (f64::from(v) - mean).powi(2))
+        .map(|&v| math::powi(f64::from(v) - mean, 2))
         .sum::<f64>()
         / n;
     (mean, variance)
@@ -184,4 +185,30 @@ fn stage_seeds_separate_stages_and_presets() {
     unique.sort_unstable();
     unique.dedup();
     assert_eq!(unique.len(), seeds.len());
+}
+
+/// The Gaussian draws are the same bits on every platform: the Box-Muller transform
+/// takes its logarithm and cosine from `vcb_core::math`, not from the platform's maths
+/// library. The pinned bits hold on Linux, macOS and Windows.
+#[test]
+fn gaussian_draws_have_fixed_bits() {
+    let hashed = [
+        (noise::gauss(0, 0, 0, 0), 0x3ebc_8ae2),
+        (noise::gauss(17, 42, noise::salt("sensor"), 1), 0x3f71_4f1a),
+        (
+            noise::gauss(1023, 767, 0xdead_beef, 0x0123_4567_89ab_cdef),
+            0x3fa0_1b33,
+        ),
+    ];
+    let mut rng = Pcg32::new(7, 3);
+    let streamed = [0xbcec_ee24, 0xbfa9_7528, 0x3fa9_0587].map(|bits| (rng.gauss(), bits));
+    for (value, bits) in hashed.into_iter().chain(streamed) {
+        assert_eq!(
+            value.to_bits(),
+            bits,
+            "drew {value:e} ({:#010x}), pinned {bits:#010x} ({:e})",
+            value.to_bits(),
+            f32::from_bits(bits)
+        );
+    }
 }

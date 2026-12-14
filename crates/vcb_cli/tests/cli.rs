@@ -614,3 +614,74 @@ fn presets_prints_the_description_after_the_bends() {
         "a preset without a description ends at its bends: {stdout}"
     );
 }
+
+/// Returns `from + (to - from) * i / n` rounded down, in integer arithmetic.
+fn ramp(from: i64, to: i64, i: u32, n: u32) -> u8 {
+    (from + (to - from) * i64::from(i) / i64::from(n)) as u8
+}
+
+/// The golden tests' synthetic scene (`crates/vcb_core/tests/golden.rs`), written as PNG.
+///
+/// A 160 by 120 gradient with a near-white disc at (112, 40), radius 24, and a
+/// near-black rectangle over columns 16 to 71 and rows 72 to 107.
+fn golden_scene(name: &str) -> PathBuf {
+    let (width, height) = (160, 120);
+    let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let (dx, dy) = (i64::from(x) - 112, i64::from(y) - 40);
+            let pixel = if dx * dx + dy * dy <= 24 * 24 {
+                [255, 252, 244]
+            } else if (16..72).contains(&x) && (72..108).contains(&y) {
+                [10, 9, 12]
+            } else {
+                [
+                    ramp(220, 40, x, width - 1),
+                    ramp(50, 200, y, height - 1),
+                    ramp(60, 210, x, width - 1),
+                ]
+            };
+            rgb.extend(pixel);
+        }
+    }
+    let path = scratch(name);
+    vcb_io::write_frame(
+        &path,
+        &Frame::from_rgb(width, height, rgb),
+        vcb_io::Format::Png,
+    )
+    .unwrap();
+    path
+}
+
+/// The binary renders the golden frames, in the profile the tests were built in.
+///
+/// `vcb_core`'s golden tests hold the frames' hashes; `cargo test --release` runs this
+/// against the release build, so a debug and a release `vcb` give the golden bytes.
+/// The presets lean on the transcendental maths: the hot board's heat and decaying
+/// cells, the ground loop's hum.
+#[test]
+fn render_reproduces_the_golden_frames() {
+    let input = golden_scene("golden-scene.png");
+    for name in ["a520-hot-board", "a520-ground-loop"] {
+        let output = scratch(&format!("golden-{name}.png"));
+        let run = vcb(&[
+            "render",
+            path_arg(&input),
+            path_arg(&output),
+            "--preset",
+            &format!("presets/{name}.toml"),
+            "--mode",
+            "still",
+            "--resolution",
+            "match-input",
+        ]);
+        assert!(run.status.success(), "stderr: {}", text(&run.stderr));
+        let rgb = vcb_io::read_image(&output).unwrap().to_srgb8();
+        let hash = rgb.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let golden = read_text(&format!("crates/vcb_core/tests/golden/{name}.hash"));
+        assert_eq!(format!("{hash:016x}"), golden.trim(), "{name}");
+    }
+}

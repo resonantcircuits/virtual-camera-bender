@@ -42,7 +42,7 @@ use std::f64::consts::SQRT_2;
 use eframe::egui::{self, RichText, Ui};
 use vcb_core::camera::Memory;
 use vcb_core::preset::{AddressFault, DataFault, FaultKind, MemoryBend};
-use vcb_core::{Camera, Preset};
+use vcb_core::{Camera, Preset, math};
 
 use crate::panels::{self, Edit, Knob, PanelId, Scale, sensor};
 use crate::theme;
@@ -817,7 +817,7 @@ fn erfc(x: f64) -> f64 {
         .iter()
         .rev()
         .fold(0.0_f64, |sum, &coefficient| sum.mul_add(t, coefficient));
-    let tail = t * (-z * z + series).exp();
+    let tail = t * math::exp(-z * z + series);
     if x >= 0.0 { tail } else { 2.0 - tail }
 }
 
@@ -828,7 +828,7 @@ fn erfc(x: f64) -> f64 {
 #[must_use]
 pub fn median_retention_s(memory: &Memory, temperature_c: f64) -> f64 {
     memory.retention_s
-        * (-(temperature_c - memory.reference_temp_c) / memory.retention_halving_c).exp2()
+        * math::exp2(-(temperature_c - memory.reference_temp_c) / memory.retention_halving_c)
 }
 
 /// The fraction of the SDRAM's cells that leak before the refresh at `temperature_c`.
@@ -840,7 +840,7 @@ pub fn median_retention_s(memory: &Memory, temperature_c: f64) -> f64 {
 #[must_use]
 pub fn weak_fraction(memory: &Memory, temperature_c: f64) -> f64 {
     let refresh_s = memory.refresh_ms * 1e-3;
-    let log_ratio = (refresh_s / median_retention_s(memory, temperature_c)).ln();
+    let log_ratio = math::ln(refresh_s / median_retention_s(memory, temperature_c));
     if memory.retention_spread > 0.0 {
         normal_cdf(log_ratio / memory.retention_spread)
     } else if log_ratio > 0.0 {
@@ -853,7 +853,7 @@ pub fn weak_fraction(memory: &Memory, temperature_c: f64) -> f64 {
 /// The cells of the SDRAM: one per data pin of every word.
 #[must_use]
 pub fn cell_count(memory: &Memory) -> f64 {
-    f64::from(memory.address_bits()).exp2() * f64::from(memory.data_pins)
+    math::exp2(f64::from(memory.address_bits())) * f64::from(memory.data_pins)
 }
 
 /// The fraction of stored samples that hold at least one leaking cell at `temperature_c`.
@@ -863,7 +863,7 @@ pub fn cell_count(memory: &Memory) -> f64 {
 #[must_use]
 pub fn weak_sample_fraction(camera: &Camera, temperature_c: f64) -> f64 {
     let fraction = weak_fraction(&camera.memory, temperature_c);
-    1.0 - (1.0 - fraction).powi(i32::from(camera.adc.dsp_bits))
+    1.0 - math::powi(1.0 - fraction, i32::from(camera.adc.dsp_bits))
 }
 
 /// The readout under the temperature knob: the median retention and what leaks before the refresh.

@@ -4,6 +4,7 @@
 
 #![cfg(feature = "serde")]
 
+use vcb_core::math;
 use vcb_core::preset::{
     AddressFault, DataFault, Edge, FaultKind, LeakBend, MemoryBend, Mode, Resolution, SerialBend,
 };
@@ -471,7 +472,7 @@ fn the_camera_file_holds_the_new_keys() {
     // At the reference temperature no cell's retention reaches the refresh period
     // within seven sigma of the log-normal spread, so the stock SDRAM keeps its bits.
     let memory = &camera.memory;
-    let weakest_s = memory.retention_s * (-7.0 * memory.retention_spread).exp();
+    let weakest_s = memory.retention_s * math::exp(-7.0 * memory.retention_spread);
     assert!(
         weakest_s > memory.refresh_ms / 1000.0,
         "a cell at seven sigma holds {weakest_s} s against a {} ms refresh",

@@ -204,6 +204,7 @@ use std::fmt::{self, Display, Formatter};
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 
+use crate::math;
 use crate::noise;
 use crate::plane::Plane;
 use crate::preset::{Edge, LeakBend, Mode};
@@ -651,7 +652,8 @@ impl Params {
         if self.exposure_s <= 0.0 {
             return 0.0;
         }
-        10f32.powf(self.smear_db / 20.0) / V10_WINDOW_FRACTION * self.readout_s / self.exposure_s
+        math::powf(10f32, self.smear_db / 20.0) / V10_WINDOW_FRACTION * self.readout_s
+            / self.exposure_s
             * self.smear_ratio
     }
 
@@ -676,7 +678,7 @@ impl Params {
 /// `2^((temperature_c - reference_temp_c) / dark_doubling_c)`, exactly 1 at the
 /// reference temperature.
 fn dark_ratio(sensor: &crate::camera::Sensor, temperature_c: f64) -> f64 {
-    ((temperature_c - sensor.reference_temp_c) / sensor.dark_doubling_c).exp2()
+    math::exp2((temperature_c - sensor.reference_temp_c) / sensor.dark_doubling_c)
 }
 
 /// Returns the dark current of the preset's sensor temperature relative to the camera's.
@@ -788,7 +790,7 @@ impl<'a> LeakMap<'a> {
         falloff.extend((0..extent).map(|i| {
             let i = if from_end { extent - 1 - i } else { i };
             // The distance of the photosite's centre from the edge.
-            (-(i as f32 + 0.5) * per_px).exp()
+            math::exp(-(i as f32 + 0.5) * per_px)
         }));
         Self {
             edge_e: leak.edge_e,
@@ -1066,7 +1068,7 @@ fn integrate(
                 let mut dark = dark_mean;
                 if hot_fraction > 0.0 && noise::unit(x, y, SALT_HOT, unit) < hot_fraction {
                     let decades = HOT_DECADES * noise::unit(x, y, SALT_HOT_RATE, unit);
-                    dark *= HOT_MIN_RATIO * 10f32.powf(decades);
+                    dark *= HOT_MIN_RATIO * math::powf(10f32, decades);
                 } else if spread_dark {
                     dark *= params
                         .dark_nonuniformity
@@ -1127,7 +1129,7 @@ impl Glow {
     fn at(self, x: u32, dy2: f32) -> f32 {
         let dx = x as f32;
         let d = dx.mul_add(dx, dy2).sqrt();
-        self.corner_e * (-d * self.per_px).exp()
+        self.corner_e * math::exp(-d * self.per_px)
     }
 }
 

@@ -183,7 +183,7 @@ use crate::noise::{self, Pcg32};
 use crate::power::Rail;
 use crate::preset::BusBend;
 use crate::validate::{non_negative, positive, within};
-use crate::{Camera, Error, Preset, Timing};
+use crate::{Camera, Error, Preset, Timing, math};
 use circuit::{Clamp, Drive, Kernel, Line, Network, Pixel, Sampling, Topology, Vector};
 use gates::{Chips, FlipFlop, Gate, Inverter, Wire};
 
@@ -623,7 +623,7 @@ fn target_mask(target: Target, bits: u8) -> Result<u16, Error> {
 /// to it.
 fn driver_ohm(adc: &Adc, bit: u8, unit: u64) -> f64 {
     let deviation = f64::from(noise::gauss(u32::from(bit), 0, DRIVER_SALT, unit));
-    adc.driver_r_ohm * (adc.driver_r_spread * deviation).exp() + adc.bus_series_ohm
+    adc.driver_r_ohm * math::exp(adc.driver_r_spread * deviation) + adc.bus_series_ohm
 }
 
 /// Returns the sub-step whose end is the first at or after `phase` of the pixel period.

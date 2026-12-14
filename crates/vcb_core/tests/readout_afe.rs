@@ -6,6 +6,7 @@ use std::f64::consts::TAU;
 
 use vcb_core::adc::{self, Codes};
 use vcb_core::afe::{self, Analog, GainMod, Inject, Wave};
+use vcb_core::math;
 use vcb_core::power::Rail;
 use vcb_core::preset::{AfeBend, ClockBend, Resolution};
 use vcb_core::readout::{self, Layout, Stream};
@@ -164,9 +165,9 @@ fn square_phase(signs: &[bool], centres_s: &[f64], freq_hz: f64) -> f64 {
         .filter(|&step| scores[step as usize] == best)
         .map(|step| TAU * f64::from(step) / f64::from(STEPS))
         .fold((0.0, 0.0), |(x, y), angle| {
-            (x + angle.cos(), y + angle.sin())
+            (x + math::cos(angle), y + math::sin(angle))
         });
-    (y.atan2(x) / TAU).rem_euclid(1.0)
+    (math::atan2(y, x) / TAU).rem_euclid(1.0)
 }
 
 /// Returns the distance between two phases on the unit circle of cycles.

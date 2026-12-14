@@ -385,6 +385,7 @@ use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 
 use crate::isp::Raw;
+use crate::math;
 use crate::noise::{self, Pcg32};
 use crate::preset::{AddressFault, DataFault, FaultKind, Mode};
 use crate::readout::Direction;
@@ -484,7 +485,7 @@ impl Contact {
             return 1.0;
         }
         let rate = self.switch_hz / (pi * (1.0 - pi));
-        let memory = (-rate * dt_s.max(0.0)).exp();
+        let memory = math::exp(-rate * dt_s.max(0.0));
         if on {
             pi + (1.0 - pi) * memory
         } else {
@@ -704,7 +705,7 @@ fn scaled(native: u32, shift: i32) -> u32 {
 
 /// Returns `round(log2(ratio))`.
 fn octaves(ratio: f64) -> i32 {
-    ratio.log2().round() as i32
+    math::log2(ratio).round() as i32
 }
 
 /// The SDRAM's power-on content: hashed words, fixed for the unit.
@@ -913,7 +914,7 @@ fn normal_cdf(x: f64) -> f64 {
         .rev()
         .fold(0.0_f64, |sum, &c| sum.mul_add(t, c));
     // Half of erfc(|x| / sqrt 2): the tail beyond |x|.
-    let tail = 0.5 * t * (fit - z * z).exp();
+    let tail = 0.5 * t * math::exp(fit - z * z);
     if x < 0.0 { tail } else { 1.0 - tail }
 }
 
@@ -1215,9 +1216,9 @@ fn retention(camera: &Camera, temperature_c: f64, sample_bits: u32, row_bit: u32
     let memory = &camera.memory;
     let refresh_s = memory.refresh_ms / 1000.0;
     let median_s = memory.retention_s
-        * (-(temperature_c - memory.reference_temp_c) / memory.retention_halving_c).exp2();
+        * math::exp2(-(temperature_c - memory.reference_temp_c) / memory.retention_halving_c);
     let decay_frac = if memory.retention_spread > 0.0 {
-        normal_cdf((refresh_s / median_s).ln() / memory.retention_spread)
+        normal_cdf(math::ln(refresh_s / median_s) / memory.retention_spread)
     } else if median_s < refresh_s {
         1.0
     } else {

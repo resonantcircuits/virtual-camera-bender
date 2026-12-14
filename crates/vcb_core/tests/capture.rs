@@ -7,6 +7,7 @@ use std::f64::consts::TAU;
 
 use vcb_core::adc::Codes;
 use vcb_core::afe::{Analog, Inject, Wave};
+use vcb_core::math;
 use vcb_core::power::Rail;
 use vcb_core::preset::{AfeBend, Mode, RailBend, ReclockBend, Resolution};
 use vcb_core::readout::{Direction, Layout, Stream};
@@ -831,10 +832,13 @@ fn the_afe_keeps_its_bandwidth_and_slew_in_seconds_under_a_new_oscillator() {
     let half = edge_response(Some(nominal / 2.0), pole);
     // One sample spans one time constant on the nominal clock and two at half of it.
     assert!(
-        (plain[0] - (1.0 - (-1.0f64).exp())).abs() < 1e-4,
+        (plain[0] - (1.0 - math::exp(-1.0f64))).abs() < 1e-4,
         "{plain:?}"
     );
-    assert!((half[0] - (1.0 - (-2.0f64).exp())).abs() < 1e-4, "{half:?}");
+    assert!(
+        (half[0] - (1.0 - math::exp(-2.0f64))).abs() < 1e-4,
+        "{half:?}"
+    );
     assert!(half[0] > plain[0] && half[1] > plain[1], "a sharper edge");
 
     // The bandwidth in sensor pixels doubles with half the clock.

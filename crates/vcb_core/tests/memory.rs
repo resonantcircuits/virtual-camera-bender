@@ -7,6 +7,7 @@
 
 use vcb_core::adc::Codes;
 use vcb_core::isp::{self, Raw};
+use vcb_core::math;
 use vcb_core::memory::{self, DataPin, Decay, Params, State};
 use vcb_core::power::Rail;
 use vcb_core::preset::{
@@ -526,7 +527,7 @@ fn a_contact_switches_at_its_rate_and_is_faulted_for_its_fraction_of_the_time() 
     );
     // One release per on-off cycle; sampling once per line misses a few short cycles.
     let rate = switch_hz / (on_frac * (1.0 - on_frac));
-    let seen = (1.0 - (-rate * line_s).exp()) / (rate * line_s);
+    let seen = (1.0 - math::exp(-rate * line_s)) / (rate * line_s);
     let measured_hz = releases as f64 / (pairs as f64 * line_s);
     assert!(
         (measured_hz / (switch_hz * seen) - 1.0).abs() < 0.12,
@@ -593,7 +594,7 @@ fn folds_keep_their_fraction_of_the_frame_at_a_quarter_of_the_size() {
             if let (Some(native), Some(scaled)) =
                 (pin_bits(&camera, fault.pin)[phase], fault.bits[phase])
             {
-                let exact = f64::from(native) + f64::log2(scale);
+                let exact = f64::from(native) + math::log2(scale);
                 assert!(
                     (f64::from(scaled) - exact).abs() <= 0.5,
                     "a{} phase {phase}: bit {scaled} for {exact}",
@@ -1411,7 +1412,7 @@ fn a_hot_board_loses_about_a_fifth_of_the_sites_at_120_c_and_a_thousandth_at_110
             }
         }
         let fraction = f64::from(hit) / f64::from(sites);
-        let expected = 1.0 - (1.0 - retention.decay_frac).powf(f64::from(params.sample_bits));
+        let expected = 1.0 - math::powf(1.0 - retention.decay_frac, f64::from(params.sample_bits));
         eprintln!(
             "{temperature_c} C: median retention {:.4} s, cells decayed {:.4e}, sites with a \
              decayed bit {hit} of {sites} = {fraction:.6} (expected {expected:.6})",

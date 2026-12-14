@@ -72,6 +72,7 @@
 
 use std::fmt::{self, Debug, Formatter};
 
+use crate::math;
 use crate::noise;
 use crate::preset::Mode;
 use crate::sensor::{self, Charge};
@@ -560,7 +561,7 @@ fn geometric(unit: f32, mean: f64) -> u32 {
         return 1;
     }
     // Inverse CDF of the geometric distribution on {1, 2, ...} with end probability 1 / mean.
-    let extra = f64::from(1.0 - unit).ln() / (1.0 - 1.0 / mean).ln();
+    let extra = math::ln(f64::from(1.0 - unit)) / math::ln(1.0 - 1.0 / mean);
     (extra.floor() as u32).saturating_add(1)
 }
 
@@ -636,7 +637,7 @@ pub fn read(params: &Params, state: &mut State, charge: &Charge, index: u64, out
             .and_then(|pointer| layout.row_map.get(pointer as usize));
         if let Some(&row) = row {
             let transfers = params.transfers(row);
-            let keep = params.cte.powf(transfers) as f32;
+            let keep = math::powf(params.cte, transfers) as f32;
             release = (1.0 / (1.0 + transfers * (1.0 - params.cte) / params.cte)) as f32;
             transfer(&plane.row(row)[..cols], keep, release, active, residual);
         } else {

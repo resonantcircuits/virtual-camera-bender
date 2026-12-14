@@ -11,6 +11,7 @@ use vcb_app::panels::strip::Stage;
 use vcb_app::panels::{PanelId, Panels};
 use vcb_app::presets;
 use vcb_app::render::{Job, Renderer};
+use vcb_core::math;
 use vcb_core::preset::{AfeBend, RailBend, ResetBend, Resolution, SensorBend};
 use vcb_core::{Camera, Preset, Reconfigured, Scene, Simulator};
 
@@ -234,7 +235,7 @@ fn the_sensor_readout_shows_the_dark_multiple_and_the_well_from_the_camera() {
         temperature_c: Some(70.0),
         substrate_v: None,
     };
-    let k = ((70.0 - s.reference_temp_c) / s.dark_doubling_c).exp2();
+    let k = math::exp2((70.0 - s.reference_temp_c) / s.dark_doubling_c);
     let text = sensor::bend_readout(&camera, &heat_gun);
     assert!(
         text.starts_with(&format!(

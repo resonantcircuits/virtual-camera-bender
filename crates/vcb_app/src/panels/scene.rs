@@ -7,6 +7,7 @@
 //! white.
 
 use eframe::egui::Ui;
+use vcb_core::math;
 use vcb_core::preset::SceneInput;
 
 use crate::panels::{self, Edit, Knob, Scale};
@@ -46,7 +47,7 @@ pub fn show(ui: &mut Ui, scene: &mut SceneInput) -> Edit {
         ui,
         &format!(
             "Clipped white reaches the lens {:.2} stops above reference white.",
-            scene.headroom.max(1.0).log2()
+            math::log2(scene.headroom.max(1.0))
         ),
     );
     edit

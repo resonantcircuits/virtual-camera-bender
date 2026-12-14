@@ -2,6 +2,7 @@
 
 #![cfg(feature = "serde")]
 
+use vcb_core::math;
 use vcb_core::preset::{Mode, Resolution};
 use vcb_core::readout::Direction;
 use vcb_core::{Camera, Frame, Preset, Scene, Simulator};
@@ -103,10 +104,10 @@ fn psnr(a: &[u8], b: &[u8]) -> f64 {
     let mse = a
         .iter()
         .zip(b)
-        .map(|(&p, &q)| (f64::from(p) - f64::from(q)).powi(2))
+        .map(|(&p, &q)| math::powi(f64::from(p) - f64::from(q), 2))
         .sum::<f64>()
         / a.len() as f64;
-    10.0 * (255.0f64.powi(2) / mse.max(1e-12)).log10()
+    10.0 * math::log10(math::powi(255.0f64, 2) / mse.max(1e-12))
 }
 
 /// Returns the centroid of the pixels brighter than mid-grey in every channel.

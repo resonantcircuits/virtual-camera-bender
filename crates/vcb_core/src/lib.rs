@@ -26,7 +26,8 @@
 //!
 //! The crate performs no I/O, reads no clocks and draws no entropy: it takes buffers
 //! and a seed, so a given input, preset, seed and frame index always produce the same
-//! bytes. All randomness comes from [`noise`].
+//! bytes, on every platform. All randomness comes from [`noise`], and every
+//! transcendental function from [`math`].
 //!
 //! # Examples
 //!
@@ -57,6 +58,7 @@ mod colour;
 mod error;
 mod frame;
 pub mod isp;
+pub mod math;
 pub mod memory;
 pub mod noise;
 pub mod plane;
