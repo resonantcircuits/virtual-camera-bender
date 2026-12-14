@@ -701,10 +701,16 @@ impl Renderer {
         };
         let size = (scene.width(), scene.height());
         let (live, reconfigured) = Live::configure(slot, &job.camera, &preset, size)?;
+        // A clip without a frame rate would give no finite time; its frames hold the preset.
+        let time_s = if job.time_s.is_finite() {
+            job.time_s
+        } else {
+            0.0
+        };
         let moved = live
             .simulator
-            .drift_to(job.time_s)
-            .map_err(|error| format!("cannot move the knobs to {} s: {error}", job.time_s))?;
+            .drift_to(time_s)
+            .map_err(|error| format!("cannot move the knobs to {time_s} s: {error}"))?;
         let reconfigured = merge(reconfigured, moved);
         let hold = live
             .simulator
@@ -712,7 +718,7 @@ impl Renderer {
             .drift
             .is_some_and(|drift| !drift.is_inert())
             .then(|| Hold {
-                time_s: job.time_s,
+                time_s,
                 set: live.simulator.preset().clone(),
                 held: live.simulator.held().clone(),
             });

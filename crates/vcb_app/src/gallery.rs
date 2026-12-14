@@ -754,9 +754,32 @@ impl Gallery {
     }
 
     /// The title, the mode tabs, the filter box, the count and the close button; returns whether to close.
+    ///
+    /// Close keeps its place on the right; the rest wraps onto a second line in a
+    /// narrow window rather than running under the inspector.
     fn header(&mut self, ui: &mut Ui) -> bool {
         let mut close = false;
-        ui.horizontal(|ui| {
+        let height = ui.spacing().interact_size.y;
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), height),
+            Layout::right_to_left(Align::Min),
+            |ui| {
+                close = ui
+                    .button("Close")
+                    .on_hover_text("Close the gallery (Esc or G)")
+                    .clicked();
+                ui.with_layout(
+                    Layout::left_to_right(Align::Center).with_main_wrap(true),
+                    |ui| self.header_items(ui),
+                );
+            },
+        );
+        close
+    }
+
+    /// The header's title, mode tabs, filter box and count, left to right.
+    fn header_items(&mut self, ui: &mut Ui) {
+        {
             ui.label(RichText::new("Gallery").heading().color(theme::TEXT));
             ui.add_space(theme::GRID);
             for (mode, label, hover) in [
@@ -792,14 +815,7 @@ impl Gallery {
                 self.reveal = true;
             }
             ui.label(RichText::new(self.count()).color(theme::TEXT_WEAK));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                close = ui
-                    .button("Close")
-                    .on_hover_text("Close the gallery (Esc or G)")
-                    .clicked();
-            });
-        });
-        close
+        }
     }
 
     /// What the count beside the filter says for the mode shown.
@@ -842,7 +858,7 @@ impl Gallery {
     fn lab_bar(&mut self, ui: &mut Ui, band: &mut Band, hands: bool) -> Option<LabAct> {
         let mut act = None;
         ui.add_space(theme::GRID * 0.5);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for choice in Band::ALL {
                 let title = band_title(choice);
                 if ui
