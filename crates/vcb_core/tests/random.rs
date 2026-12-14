@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use vcb_core::bus::{Function, Target};
 use vcb_core::drift::Hands;
 use vcb_core::preset::{
     AddressFault, AfeBend, BusBend, ClockBend, DataFault, FaultKind, IspOverride, LeakBend,
@@ -163,7 +164,7 @@ fn rolls_have_the_same_bytes_on_every_platform() {
 }
 
 /// The FNV-1a hash of the TOML of seeds 1 to 6 in every band, whole-camera rolls.
-const PINNED_ROLLS: u64 = 0x86a8_2141_3b34_2f47;
+const PINNED_ROLLS: u64 = 0xc9c7_13a5_14d7_a715;
 
 #[test]
 fn every_roll_validates_round_trips_and_renders() {
@@ -648,8 +649,13 @@ fn values_follow_the_severity_along_their_curves() {
             p.bend.serial.map(|s| s.bit_error)
         }),
         ("bend.leak.radiance", |p| p.bend.leak.map(|l| l.radiance)),
+        // A free-running reclock's drift follows its range; a held one's is sized from
+        // its window instead, so the slip against the window follows the severity.
         ("bend.clock.drift_ppm", |p| {
-            p.bend.clock.map(|c| c.drift_ppm)
+            p.bend
+                .clock
+                .filter(|c| c.hd_lock_px == 0.0)
+                .map(|c| c.drift_ppm)
         }),
     ];
     for (key, read) in fields {
@@ -770,6 +776,134 @@ fn rolls_reach_every_section_and_story() {
     }
     assert_eq!(sections.len(), Section::ALL.len(), "{sections:?}");
     assert_eq!(stories.len(), random::STORIES.len(), "{stories:?}");
+}
+
+#[test]
+fn a_rolled_rail_crosses_the_lockout_and_stays_above_the_brownout() {
+    let camera = camera();
+    let power = &camera.power;
+    let mut spikes = 0;
+    for band in Band::ALL {
+        for seed in 0..300 {
+            let preset =
+                random::roll_section(&Preset::new("a520"), &camera, Section::Rail, band, seed);
+            let rail = preset.bend.rail.expect("a rail");
+            let source = rail.source_ohm.unwrap_or(power.source_ohm);
+            // The ripple's trough under the steady sag, then a spike on it.
+            let trough = power.rail_v - (rail.load_ma * source + rail.ripple_mv) * 1e-3;
+            let lowest = trough - rail.spike_ma * source * 1e-3;
+            assert!(
+                trough < power.afe_uvlo_v,
+                "{band} seed {seed}: the trough {trough} V stays above the lockout"
+            );
+            assert!(
+                lowest > power.dsp_brownout_v,
+                "{band} seed {seed}: a spike takes the rail to {lowest} V"
+            );
+            spikes += usize::from(rail.spike_ma > 0.0 && rail.spike_hz > 0.0);
+        }
+    }
+    assert!(spikes > 200, "{spikes} of 1200 rails have spikes");
+}
+
+#[test]
+fn a_gentle_reclock_runs_free_and_one_on_a_bent_rail_holds() {
+    let camera = camera();
+    for seed in 0..100 {
+        let preset = random::roll_section(
+            &Preset::new("a520"),
+            &camera,
+            Section::Clock,
+            Band::Gentle,
+            seed,
+        );
+        let clock = preset.bend.clock.expect("a reclock");
+        assert_eq!(clock.hd_lock_px, 0.0, "gentle seed {seed} holds its lines");
+        assert!(clock.drift_ppm > 0.0, "gentle seed {seed} does not wander");
+    }
+    let nominal = camera.still.pixel_clock_hz * 1e-6;
+    for band in BANDS {
+        for seed in 0..60 {
+            let railed =
+                random::roll_section(&Preset::new("a520"), &camera, Section::Rail, band, seed);
+            let preset = random::roll_section(&railed, &camera, Section::Clock, band, seed);
+            let (rail, clock) = (preset.bend.rail.unwrap(), preset.bend.clock.unwrap());
+            assert!(
+                clock.hd_lock_px > 0.0,
+                "{band} seed {seed} runs free on a rail"
+            );
+            // Trimmed to the sagging rail's mean: what remains is the roll's own detune.
+            let sag_ppm = clock.ppm_per_v * rail.load_ma * rail.source_ohm.unwrap() * 1e-3;
+            let detune_ppm = (clock.osc_mhz / nominal - 1.0) * 1e6 - sag_ppm;
+            assert!(
+                detune_ppm.abs() < 45.0,
+                "{band} seed {seed}: {detune_ppm} ppm off the sagging rail's mean"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_bus_roll_bridges_other_pins_and_keeps_its_gates_off_the_top_bits() {
+    let camera = camera();
+    let top = camera.adc.bits - 1;
+    let mut gates = 0;
+    for band in Band::ALL {
+        for seed in 0..200 {
+            let preset =
+                random::roll_section(&Preset::new("a520"), &camera, Section::Bus, band, seed);
+            let bus = preset.bend.bus.expect("a bus bend");
+            if let Target::Pin(pin) = bus.target {
+                assert!(
+                    !bus.source_pins.contains(&pin),
+                    "{band} seed {seed}: D{pin} bridged into itself"
+                );
+            }
+            if bus.function != Function::Bypass {
+                gates += 1;
+                assert!(
+                    !matches!(bus.target, Target::Pin(pin) if pin + 2 > top),
+                    "{band} seed {seed}: a gate drives {}",
+                    bus.target
+                );
+                assert!(
+                    !bus.common_bus,
+                    "{band} seed {seed}: a gate on a common bus"
+                );
+            }
+        }
+    }
+    assert!(gates > 100, "{gates} gates in 800 rolls");
+}
+
+#[test]
+fn a_description_names_each_part_once() {
+    let camera = camera();
+    let parts = [
+        "ir-cut filter",
+        "lens",
+        "light leak",
+        "sensor",
+        "readout clocks",
+        "reset gate",
+        "afe",
+        "serial link",
+        "rail",
+        "pixel clock",
+        "memory",
+    ];
+    for band in Band::ALL {
+        for seed in 0..200 {
+            let preset = random::roll(&camera, seed, Scope::All, band);
+            let line = preset.description.unwrap().to_lowercase();
+            for part in parts {
+                assert!(
+                    line.matches(part).count() <= 1,
+                    "{band} seed {seed} names {part:?} twice: {line}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -949,6 +1083,7 @@ fn rolled_hands_validate_and_lie_within_their_ranges() {
 fn rolled_hands_wander_further_the_worse_the_band_and_jog_rarely() {
     let rolls = 400;
     let mut wander = Vec::new();
+    let mut speed = Vec::new();
     let mut jogging = Vec::new();
     for band in BANDS {
         let hands: Vec<_> = (1..=rolls)
@@ -964,16 +1099,28 @@ fn rolled_hands_wander_further_the_worse_the_band_and_jog_rarely() {
         // A jog turns a bend into another, so even a wrecked camera's come seconds apart.
         let fastest = jogs.iter().copied().fold(0.0, f64::max);
         assert!(fastest <= 0.2, "{band}: a jog every {} s", 1.0 / fastest);
-        // The speed sets the kind of motion, not the damage: it spreads over its range.
+        // A gentle hand rests on a knob, a wrecked one fidgets; none trembles fast enough
+        // to flip a stepping bend every few frames.
         let speeds: BTreeSet<u64> = hands
             .iter()
             .map(|hands| (hands.speed_hz * 100.0).round() as u64)
             .collect();
-        assert!(speeds.len() > 20, "{band}: speeds {speeds:?}");
+        assert!(speeds.len() > 5, "{band}: speeds {speeds:?}");
+        let fastest = hands.iter().map(|hands| hands.speed_hz).fold(0.0, f64::max);
+        assert!(
+            fastest <= 2.0,
+            "{band}: a new heading every {} s",
+            1.0 / fastest
+        );
+        speed.push(hands.iter().map(|hands| hands.speed_hz).sum::<f64>() / rolls as f64);
     }
     assert!(
         wander.windows(2).all(|pair| pair[0] < pair[1]),
         "the wander grows from gentle to wrecked: {wander:?}"
+    );
+    assert!(
+        speed.windows(2).all(|pair| pair[0] < pair[1]),
+        "the hands grow quicker from gentle to wrecked: {speed:?}"
     );
     assert!(
         jogging.windows(2).all(|pair| pair[0] < pair[1]),

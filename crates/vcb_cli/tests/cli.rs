@@ -997,6 +997,83 @@ fn roll_from_a_preset_rebuilds_one_section_and_keeps_the_rest() {
 }
 
 #[test]
+fn roll_with_hands_adds_the_drift_of_the_same_seed_and_band() {
+    let dir = fresh_dir("roll-hands");
+    let args = |hands: bool| {
+        let mut args = vec![
+            "roll",
+            "--out",
+            path_arg(&dir),
+            "--seed",
+            "21",
+            "--severity",
+            "wrecked",
+        ];
+        if hands {
+            args.push("--hands");
+        }
+        args
+    };
+    let plain = vcb(&args(false));
+    assert!(plain.status.success(), "stderr: {}", text(&plain.stderr));
+    let still = load(&only(rolled_paths(&text(&plain.stdout))));
+    assert!(still.drift.is_none(), "a roll for a still has no hands");
+    std::fs::remove_dir_all(&dir).unwrap();
+    let run = vcb(&args(true));
+    assert!(run.status.success(), "stderr: {}", text(&run.stderr));
+    let stdout = text(&run.stdout);
+    assert!(stdout.contains(" hands=\""), "{stdout}");
+    let path = only(rolled_paths(&stdout));
+    let video = load(&path);
+    assert_eq!(
+        video.drift,
+        Some(vcb_core::random::roll_drift(
+            21,
+            vcb_core::random::Band::Wrecked
+        ))
+    );
+    // The hands change nothing of the camera itself.
+    let mut camera_only = video.clone();
+    camera_only.drift = None;
+    assert_eq!(camera_only, still);
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .starts_with("# Rolled by the virtual camera bender: vcb roll --camera a520")
+            && std::fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap()
+                .ends_with(" --hands")
+    );
+
+    // From a preset, --hands alone rolls the hands and keeps everything else.
+    let from = vcb(&[
+        "roll",
+        "--out",
+        path_arg(&dir),
+        "--from",
+        "presets/a520-hpf.toml",
+        "--hands",
+        "--seed",
+        "2",
+    ]);
+    assert!(from.status.success(), "stderr: {}", text(&from.stderr));
+    let path = only(rolled_paths(&text(&from.stdout)));
+    assert_eq!(
+        path.file_name().unwrap().to_str().unwrap(),
+        "a520-hpf-hands-2.toml"
+    );
+    let rolled = load(&path);
+    let hpf = load(&root().join("presets/a520-hpf.toml"));
+    assert!(rolled.drift.is_some());
+    let mut rest = rolled;
+    rest.drift = hpf.drift;
+    assert_eq!(rest, hpf);
+}
+
+#[test]
 fn roll_explains_unknown_families_bands_and_missing_parts() {
     let dir = fresh_dir("roll-refused");
     let refused = |args: &[&str], needles: &[&str]| {
@@ -1017,7 +1094,7 @@ fn roll_explains_unknown_families_bands_and_missing_parts() {
     refused(&["--section", "rail"], &["--from"]);
     refused(
         &["--from", "presets/a520-hpf.toml"],
-        &["--family", "--section"],
+        &["--family", "--section", "--hands"],
     );
     refused(
         &["--from", "presets/a520-hpf.toml", "--section", "lens"],

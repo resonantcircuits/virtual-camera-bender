@@ -55,8 +55,8 @@ const FIRMWARE: &str = "a setting of the processor's firmware, which no hand rea
 /// The ranges of the `[drift]` section's fields: how far, how fast and how often the hands move.
 ///
 /// [`roll_drift`](crate::random::roll_drift) rolls a section within them and the app's
-/// drift knobs read their bounds. `wander_frac` follows the severity like a bend's
-/// strength; `speed_hz` sets the motion's kind rather than its damage.
+/// drift knobs read their bounds. `wander_frac` and `speed_hz` follow the severity like
+/// a bend's strength.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DriftRanges {
     /// `[drift] wander_frac`, a fraction of each knob's working span.
@@ -404,16 +404,18 @@ fn bus(camera: &Camera, rows: &mut Rows<'_>) {
     let targets: Vec<u8> = BUS_TARGETS.into_iter().filter(|&pin| pin < bits).collect();
     let top = f64::from(bits.saturating_sub(1));
     // Sources climb from the middle bits to the high ones, whose edges draw the bend's
-    // contours, and grow in number.
+    // contours, and grow in number; the bridge loads them as much as the target, so they
+    // stay a few bits below the top.
     let items = ordinal(
         &sources,
         |pin| pin.to_string(),
-        [top - 4.0, top - 1.0],
+        [top - 5.0, top - 2.0],
         |_| true,
     );
     let default = source_pins.first().map(u8::to_string);
-    rows.choices("bend.bus.source_pins", pins(items, default, [1, 3]));
-    // A low target takes the bend into the noise; the most significant one rewrites the frame.
+    rows.choices("bend.bus.source_pins", pins(items, default, [1, 2]));
+    // The target bit sets the strength: D4 and D5 fold a few codes into the noise, D6 to
+    // D8 draw speckle and contours over a photograph, D10 and D11 rewrite the frame.
     let ground = Choice {
         label: Target::Gnd.to_string(),
         clean: 0.0,
@@ -421,15 +423,17 @@ fn bus(camera: &Camera, rows: &mut Rows<'_>) {
     };
     let label = |pin| Target::Pin(pin).to_string();
     let mut items = vec![ground];
-    items.extend(ordinal(&targets, label, [top - 7.0, top], |_| true));
+    items.extend(ordinal(&targets, label, [top - 5.0, top], |_| true));
     rows.choices(
         "bend.bus.target",
         pins(items, Some(target.to_string()), [1, 1]),
     );
+    // The divider toggles on every edge of its sources, sensor noise included, and
+    // speckles the frame at any pot: the rarest function.
     let functions = [
-        ("bypass", 0.8, 0.35),
-        ("invert", 0.1, 0.35),
-        ("divide", 0.1, 0.3),
+        ("bypass", 0.8, 0.55),
+        ("invert", 0.12, 0.3),
+        ("divide", 0.08, 0.15),
     ];
     rows.choices(
         "bend.bus.function",
@@ -441,11 +445,13 @@ fn bus(camera: &Camera, rows: &mut Rows<'_>) {
         "µF",
         log([0.001, 100.0, 0.001], 1.0, 0.01, cap_uf),
     );
-    // A high pot leaves the bus clean; at tens of ohms it rewrites the bits.
+    // A high pot leaves the bus clean; at tens of ohms it rewrites the bits. The bridge
+    // loads every pin it joins, so the highest of them sets the damage: at 0.3 kOhm a
+    // bridge reaching D9 or D10 turns the frame to coloured speckle.
     rows.number(
         "bend.bus.pot_kohm",
         "kΩ",
-        log([0.0, 1.0, 0.001], 0.8, 0.08, pot_kohm),
+        log([0.0, 1.0, 0.001], 0.8, 0.3, pot_kohm),
     );
     let node = if pot_node == PotNode::S { "s" } else { "f" };
     rows.choices(
@@ -455,7 +461,7 @@ fn bus(camera: &Camera, rows: &mut Rows<'_>) {
     // From about 100 Ω the patch resistors isolate the pins and the frame reads clean.
     let series = log([0.0, 100_000.0, 1.0], 80.0, 20.0, series_ohm);
     rows.number("bend.bus.series_ohm", "Ω", series);
-    rows.switch("bend.bus.common_bus", common_bus, [0.03, 0.3]);
+    rows.switch("bend.bus.common_bus", common_bus, [0.0, 0.2]);
     // The pot is the bend's knob and the DIP switches, selectors and jumper its switches;
     // the capacitor and the patch resistors are soldered in.
     rows.hold(&["bend.bus.cap_uf", "bend.bus.series_ohm"], SOLDERED);
@@ -469,23 +475,24 @@ fn clocks(camera: &Camera, rows: &mut Rows<'_>) {
         h_glitch_hz,
         h_shift_frac,
     } = ClockBend::default();
-    // From a loss of 500 ppm the frame pinks; at 2 % the tree washes out, 1 % melts it
-    // (a520-a540-melt).
+    // 200 ppm tints the frame pink, 1000 ppm turns it magenta, 0.5 % smears it in a
+    // magenta melt; 1 % melts the sample's tree (a520-a540-melt).
     let loss = Number {
         min: 0.9,
         max: 1.0 - 1e-7,
         scale: Scale::LogLoss { smallest: 1e-7 },
-        clean: 0.9995,
-        destroyed: 0.985,
+        clean: 0.9998,
+        destroyed: 0.995,
         default: cte.unwrap_or(camera.sensor.cte),
     };
     rows.number("bend.clocks.cte", "", loss);
-    // About five faults a still frame at 20 Hz; 50 Hz stripes the frame all over.
+    // About five faults a still frame at 20 Hz; 50 Hz stripes the frame all over, and 25 Hz
+    // leaves a wrecked roll's other bends something to show.
     let rate = [0.0, 1000.0, 0.01];
     rows.number(
         "bend.clocks.v_pulse_drop_hz",
         "Hz",
-        log(rate, 3.0, 40.0, v_pulse_drop_hz),
+        log(rate, 3.0, 25.0, v_pulse_drop_hz),
     );
     let stall = log([1.0, 500.0, 1.0], 4.0, 30.0, v_stall_lines);
     rows.number("bend.clocks.v_stall_lines", "lines", stall);
@@ -493,7 +500,7 @@ fn clocks(camera: &Camera, rows: &mut Rows<'_>) {
     rows.number(
         "bend.clocks.h_glitch_hz",
         "Hz",
-        log(rate, 15.0, 180.0, h_glitch_hz),
+        log(rate, 15.0, 120.0, h_glitch_hz),
     );
     rows.number(
         "bend.clocks.h_shift_frac",
@@ -565,7 +572,7 @@ fn afe(rows: &mut Rows<'_>) {
         log(hertz, 30.0, 2e5, freq_hz),
     );
     // 30 mV soft bands, 100 mV black troughs, 300 mV a barcode (a520-ground-loop).
-    let amplitude = log([0.0, 1.0, 0.0005], 0.012, 0.05, amplitude_v);
+    let amplitude = log([0.0, 1.0, 0.0005], 0.01, 0.05, amplitude_v);
     rows.number("bend.afe.inject.amplitude_v", "V", amplitude);
     rows.number(
         "bend.afe.inject.phase_skew",
@@ -587,7 +594,7 @@ fn afe(rows: &mut Rows<'_>) {
     rows.number(
         "bend.afe.gain_mod.depth",
         "",
-        linear(0.0, 1.0, 0.06, 0.35, depth),
+        linear(0.0, 1.0, 0.12, 0.4, depth),
     );
     rows.number(
         "bend.afe.gain_mod.phase_skew",
@@ -601,6 +608,13 @@ fn afe(rows: &mut Rows<'_>) {
         linear(0.0, 32.0, 4.0, 16.0, cds_lag_px),
     );
     rows.number("bend.afe.cds_mix", "", linear(0.0, 1.0, 0.4, 0.9, cds_mix));
+    // The lag is a capacitor on the clamp's timing line, read in whole pixel periods: a
+    // hand on it would click the reset sample between the mosaic's colours, the frame
+    // flooding green and back, a strobe rather than a drift. The mix is the knob.
+    rows.hold(
+        &["bend.afe.cds_lag_px"],
+        "a capacitor on the clamp's timing line, read in whole pixel periods",
+    );
 }
 
 fn optics(camera: &Camera, rows: &mut Rows<'_>) {
@@ -634,15 +648,16 @@ fn optics(camera: &Camera, rows: &mut Rows<'_>) {
         "",
         linear(0.0, 4.0, 1.0, 1.8, nir_scale),
     );
-    // A few thousandths read well with a decentre near 0.3 (stage 22b); 0.012 tears colour.
+    // 0.008 of the half diagonal is a fringe of a pixel or two on a 300-pixel thumbnail,
+    // the least that shows there; 0.02, the knob's end, tears colour at the frame's edges.
     // The knob turns 2 % either way, a lens with an element missing; the core accepts 5 %.
     let [red, blue] = lateral_ca_frac.unwrap_or(camera.lens.lateral_ca_frac);
     let ca = |clean, destroyed, default| linear(-0.02, 0.02, clean, destroyed, default);
-    rows.number("bend.optics.lateral_ca_frac[0]", "", ca(0.004, 0.012, red));
+    rows.number("bend.optics.lateral_ca_frac[0]", "", ca(0.008, 0.02, red));
     rows.number(
         "bend.optics.lateral_ca_frac[1]",
         "",
-        ca(-0.004, -0.012, blue),
+        ca(-0.008, -0.02, blue),
     );
     let axes = [
         "bend.optics.decentre_frac[0]",
@@ -684,38 +699,43 @@ fn sensor(camera: &Camera, rows: &mut Rows<'_>) {
         hot_clusters_per_mpix,
     } = SensorBend::default();
     // Three stops over the daylight exposure blooms a lowered bias (a520-substrate, 3.3);
-    // four whites the frame out.
+    // four whites the frame out. A daylight scene whites out half its frame two stops
+    // over, so the destroyed end stops there.
     let exposure = exposure_s.unwrap_or(camera.still.exposure_s);
-    let time = log([1e-4, 1.0, 1e-4], exposure, exposure * 10.0, exposure);
+    let time = log([1e-4, 1.0, 1e-4], exposure, exposure * 4.0, exposure);
     rows.number("sensor.exposure_s", "s", time);
-    // The knob stops at 120 °C, where a daylight frame first shows grain at sheet scale;
-    // the range reaches the model's 150 °C, since 130 °C buries the scene in grain.
+    // On a 300-pixel thumbnail the grain first shows at 117 °C and is heavy at 123 °C,
+    // which leaves the scene; the knob stops at 120 °C, the range reaches the model's
+    // 150 °C, since 130 °C buries the scene in grain.
     let temperature = temperature_c.unwrap_or(camera.sensor.reference_temp_c);
-    let heat = linear(-20.0, 150.0, 95.0, 126.0, temperature);
+    let heat = linear(-20.0, 150.0, 117.0, 123.0, temperature);
     rows.number("bend.sensor.temperature_c", "°C", heat);
     // The knob turns 4 V either way of the nominal bias; raised, the well shrinks and
-    // clips flat, then violet (stage 18's round SB3).
+    // clips flat, then violet (stage 18's round SB3): from 2.6 V up the highlights clip
+    // pink on a thumbnail, at 3.5 V the bright half of the frame is flat, and with a hot
+    // sensor's dark charge in the shrunken well 4 V darkens the whole frame.
     let v = substrate_v.unwrap_or(camera.sensor.substrate_v);
-    let bias = linear((v - 4.0).max(0.0), v + 4.0, v + 0.5, v + 3.5, v);
+    let bias = linear((v - 4.0).max(0.0), v + 4.0, v + 2.6, v + 3.5, v);
     rows.number("bend.sensor.substrate_v", "V", bias);
-    // About one column a megapixel reads as a damaged sensor (stage 22b). The knob shows
-    // none, then 0.1 upward: below, a native sensor holds less than one defect.
+    // About one column a megapixel reads as a damaged sensor (stage 22b); clusters show on
+    // a thumbnail from about ten a megapixel. The knob shows none, then 0.1 upward:
+    // below, a native sensor holds less than one defect.
     let density = |clean, destroyed, default| log([0.0, 100.0, 0.1], clean, destroyed, default);
     let per = "/Mpx";
     rows.number(
         "bend.sensor.dead_columns_per_mpix",
         per,
-        density(1.0, 6.0, dead_columns_per_mpix),
+        density(1.5, 4.0, dead_columns_per_mpix),
     );
     rows.number(
         "bend.sensor.hot_columns_per_mpix",
         per,
-        density(0.8, 4.0, hot_columns_per_mpix),
+        density(1.2, 3.0, hot_columns_per_mpix),
     );
     rows.number(
         "bend.sensor.trap_columns_per_mpix",
         per,
-        density(2.0, 8.0, trap_columns_per_mpix),
+        density(2.5, 5.0, trap_columns_per_mpix),
     );
     // From a trap only a deep shadow feels, 10 e, to the core's limit.
     let capacity = log(
@@ -728,12 +748,12 @@ fn sensor(camera: &Camera, rows: &mut Rows<'_>) {
     rows.number(
         "bend.sensor.dead_clusters_per_mpix",
         per,
-        density(4.0, 25.0, dead_clusters_per_mpix),
+        density(12.0, 30.0, dead_clusters_per_mpix),
     );
     rows.number(
         "bend.sensor.hot_clusters_per_mpix",
         per,
-        density(2.0, 15.0, hot_clusters_per_mpix),
+        density(8.0, 20.0, hot_clusters_per_mpix),
     );
     // The heat gun's distance and the bias pot move; the exposure is the photographer's.
     rows.hold(
@@ -765,14 +785,14 @@ fn rail(camera: &Camera, rows: &mut Rows<'_>) {
     } = RailBend::default();
     let current = [0.0, 5000.0, 1.0];
     // The rail's 3.3 V less the sag and the ripple's trough sets the look: soft bands
-    // above the AFE's 2.7 V lockout, pink and black bars below it, a dead frame below the
-    // processor's 2.4 V. The ends keep the steady rail above 2.8 V, so the ripple and
-    // the spikes dip it through the thresholds and out again. 100 mA through a tired
-    // 1.5 Ω battery with 420 mV of ripple gives bands without a failure (a520-brownout).
+    // above the AFE's 2.7 V lockout, a dark lockout bar at each trough below it, a dead
+    // frame below the processor's 2.4 V. The ends take the trough from 2.70 V to 2.54 V,
+    // a thin bar to a third of the frame in bars; the roller keeps the spikes above the
+    // brownout.
     rows.number(
         "bend.rail.load_ma",
         "mA",
-        log(current, 70.0, 140.0, load_ma),
+        log(current, 148.0, 177.0, load_ma),
     );
     // 133 mA spikes take a falling rail through the lockout (a520-dying-battery).
     rows.number(
@@ -793,18 +813,19 @@ fn rail(camera: &Camera, rows: &mut Rows<'_>) {
     rows.number(
         "bend.rail.ripple_mv",
         "mV",
-        log([0.0, 1000.0, 0.1], 360.0, 470.0, ripple_mv),
+        log([0.0, 1000.0, 0.1], 380.0, 440.0, ripple_mv),
     );
+    // From 5 Hz a still frame of 0.23 s holds at least one trough.
     rows.number(
         "bend.rail.ripple_hz",
         "Hz",
-        log([1.0, 1e5, 1.0], 3.0, 30.0, ripple_hz),
+        log([1.0, 1e5, 1.0], 5.0, 30.0, ripple_hz),
     );
     let source = source_ohm.unwrap_or(camera.power.source_ohm);
     rows.number(
         "bend.rail.source_ohm",
         "Ω",
-        log([0.01, 100.0, 0.01], 1.4, 1.8, source),
+        log([0.01, 100.0, 0.01], 1.5, 1.8, source),
     );
 }
 
@@ -828,15 +849,20 @@ fn clock(camera: &Camera, rows: &mut Rows<'_>) {
         osc_mhz,
     );
     rows.number("bend.clock.osc_mhz", "MHz", detune);
-    // The drift's slip per line against the line-start window decides: a still line of
-    // 3564 periods slips 2.1 pixels at 600 ppm, which a 1.5-pixel window holds part of
-    // the time (a520-loose-sync); 1200 ppm in half a pixel rolls (a520-reclock-roll).
-    let drift = log([0.0, 10_000.0, 1.0], 420.0, 1300.0, drift_ppm);
+    // Free-running, the line counter adds up the slip: 15 ppm bands the frame with colour
+    // phase, 100 ppm wobbles it, 250 ppm leans it behind a wedge of blanking, and from
+    // about 400 ppm the wedge covers most of the frame. Held by a
+    // window, the slip per line against the window decides instead: a still line of 3564
+    // periods slips 2.1 pixels at 600 ppm, which a 1.5-pixel window holds part of the
+    // time (a520-loose-sync); 1200 ppm in half a pixel rolls (a520-reclock-roll). The
+    // roller sizes a held drift from the window (`tuning::LOCK_SLIP`).
+    let drift = log([0.0, 10_000.0, 1.0], 10.0, 250.0, drift_ppm);
     rows.number("bend.clock.drift_ppm", "ppm", drift);
+    // A fast wander snaps a held picture back within a few lines; a slow one tears it.
     rows.number(
         "bend.clock.drift_hz",
         "Hz",
-        log([0.01, 10.0, 0.01], 2.0, 10.0, drift_hz),
+        log([0.01, 10.0, 0.01], 9.0, 3.0, drift_hz),
     );
     let supply = fixed(-5000.0, 5000.0, Scale::Linear, ppm_per_v);
     rows.number("bend.clock.ppm_per_v", "ppm/V", supply);
@@ -893,11 +919,12 @@ fn fault_list(rows: &mut Rows<'_>, list: FaultList) {
         keys[2],
         pins(items, with.map(|with| with.to_string()), [1, 1]),
     );
-    // 30 % at a few hertz tears a still into a few bands (a520-s9000-tear); hundreds
-    // of hertz shred it into lines. Without them the contact is solid.
-    let faulted = log([0.001, 1.0, 0.001], 0.1, 0.5, on_frac.unwrap_or(1.0));
+    // 30 % at a few hertz tears a still into a few bands (a520-s9000-tear); from a few
+    // tens of hertz the bands between the tears turn to power-on noise, and hundreds
+    // shred the frame into lines. Without them the contact is solid.
+    let faulted = log([0.001, 1.0, 0.001], 0.1, 0.35, on_frac.unwrap_or(1.0));
     rows.number(keys[3], "", faulted);
-    let switching = log([0.0, 1000.0, 0.01], 3.0, 40.0, switch_hz.unwrap_or(0.0));
+    let switching = log([0.0, 1000.0, 0.01], 3.0, 12.0, switch_hz.unwrap_or(0.0));
     rows.number(keys[4], "Hz", switching);
 }
 
@@ -924,8 +951,9 @@ fn memory(camera: &Camera, rows: &mut Rows<'_>) {
     });
     let address: Vec<u8> = (0..camera.memory.column_bits.max(camera.memory.row_bits)).collect();
     let top = f64::from(address.len().saturating_sub(1) as u8);
-    // The top row pins fold one band (a10, a9: a520-mirror-bank); low pins add column
-    // folds, a frame of tiles. The highest lies above a native still raw.
+    // The top row pins fold one band (a10, a9: a520-mirror-bank); a8 and lower add column
+    // folds, a frame of tiles that shreds the scene, so the roller reaches down to a7 and
+    // favours the row pins. The highest lies above a native still raw.
     let label = |pin: u8| pin.to_string();
     fault_list(
         rows,
@@ -937,8 +965,10 @@ fn memory(camera: &Camera, rows: &mut Rows<'_>) {
                 "bend.memory.faults.on_frac",
                 "bend.memory.faults.switch_hz",
             ],
-            items: ordinal(&address, label, [top - 1.0, top - 4.0], |_| true),
-            count: [1, 2],
+            items: ordinal(&address, label, [top - 1.0, top - 2.0], |pin| {
+                f64::from(pin) >= top - 4.0
+            }),
+            count: [1, 1],
             fresh: (pin, kind, with, on_frac, switch_hz),
         },
     );
@@ -958,8 +988,9 @@ fn memory(camera: &Camera, rows: &mut Rows<'_>) {
     let data: Vec<u8> = (0..camera.memory.data_pins).collect();
     let bits = camera.adc.dsp_bits;
     let top = f64::from(bits.saturating_sub(1));
-    // d5 soft contours, d6 posterised and readable (a520-stuck-bit), d8 and up wash the
-    // frame pale; pins above the sample carry no bit of it.
+    // d5 soft contours, d6 posterised and readable (a520-stuck-bit), d8 washes the frame
+    // pale and d9, the sample's top bit, flat, so the roller stops at d7; d3 and lower
+    // show nothing on a thumbnail. Pins above the sample carry no bit of it.
     fault_list(
         rows,
         FaultList {
@@ -970,15 +1001,15 @@ fn memory(camera: &Camera, rows: &mut Rows<'_>) {
                 "bend.memory.data_faults.on_frac",
                 "bend.memory.data_faults.switch_hz",
             ],
-            items: ordinal(&data, label, [top - 4.0, top - 2.0], |pin| pin < bits),
-            count: [1, 2],
+            items: ordinal(&data, label, [top - 3.0, top - 2.0], |pin| pin + 2 < bits),
+            count: [1, 1],
             fresh: (pin, kind, with, on_frac, switch_hz),
         },
     );
-    // From 105 °C the first lost bits, 120 °C a fifth of the samples, 125 °C buried
-    // (a520-hot-board); the knob stops at 120 °C.
+    // From 105 °C the first lost bits, 116 °C a speckle a thumbnail shows, 120 °C a fifth
+    // of the samples, 125 °C buried (a520-hot-board); the knob stops at 120 °C.
     let reference = temperature_c.unwrap_or(camera.memory.reference_temp_c);
-    let heat = linear(-20.0, 150.0, 110.0, 121.0, reference);
+    let heat = linear(-20.0, 150.0, 116.0, 122.0, reference);
     rows.number("bend.memory.temperature_c", "°C", heat);
     // The roller turns it on only for a compressed-buffer contact of its own: with solid
     // faults or a hot chip the scan breaks from its first bytes and the frame is grey.
@@ -997,28 +1028,34 @@ fn reset(rows: &mut Rows<'_>) {
         reset_frac,
     } = ResetBend::default();
     // 4 kHz of 250-period runs: long streaks that leave the frame readable (a520-reset-drag).
-    let drops = log([0.0, 100_000.0, 0.1], 500.0, 8000.0, drop_hz);
+    // A thumbnail shows streaks from about 6 kHz of 100-period runs; 50 kHz of 400 streaks
+    // every edge.
+    let drops = log([0.0, 100_000.0, 0.1], 6000.0, 50_000.0, drop_hz);
     rows.number("bend.reset.drop_hz", "Hz", drops);
     rows.number(
         "bend.reset.hold_px",
         "px",
-        log([1.0, 2000.0, 1.0], 40.0, 300.0, hold_px),
+        log([1.0, 2000.0, 1.0], 100.0, 400.0, hold_px),
     );
-    // A weak reset shows from 0.25 down; 0.2 solarises half the sky.
+    // A weak reset shows from 0.23 down, blackening the brightest highlights; 0.2
+    // solarises half the sky, 0.13 most highlights.
     rows.number(
         "bend.reset.reset_frac",
         "",
-        linear(0.0, 1.0, 0.3, 0.18, reset_frac),
+        linear(0.0, 1.0, 0.23, 0.13, reset_frac),
     );
 }
 
 fn serial(rows: &mut Rows<'_>) {
     let SerialBend { bit_error } = SerialBend::default();
     // 0.003 flashes a frame now and then, 0.03 corrupts most frames (a520-serial-noise).
+    // A still is one frame, so it shows the link only if that frame takes a flip that
+    // lands: one seed in five at 0.01, about half at 0.03, most at 0.1, where a flip of
+    // the output-disable bit blacks out one frame in eight.
     rows.number(
         "bend.serial.bit_error",
         "",
-        log([1e-5, 1.0, 1e-5], 0.008, 0.05, bit_error),
+        log([1e-5, 1.0, 1e-5], 0.025, 0.06, bit_error),
     );
 }
 
@@ -1043,10 +1080,11 @@ fn leak(rows: &mut Rows<'_>) {
         ("bottom", 1.0, 1.0),
     ];
     rows.choices("bend.leak.edge", settings(&edges, edge));
-    // 0.3 a soft glow at the edge, 1.0 whites a quarter of the frame (a520-light-leak).
-    let glow = log([0.01, 10.0, 0.01], 0.2, 1.5, radiance);
+    // 0.3 a soft glow at the edge, 1.0 whites a quarter of the frame (a520-light-leak);
+    // past 0.6, or spread past half the frame, the glow whites out most of a thumbnail.
+    let glow = log([0.01, 10.0, 0.01], 0.15, 0.55, radiance);
     rows.number("bend.leak.radiance", "× white", glow);
-    let spread = log([0.01, 2.0, 0.01], 0.15, 0.6, spread_frac);
+    let spread = log([0.01, 2.0, 0.01], 0.12, 0.45, spread_frac);
     rows.number("bend.leak.spread_frac", "", spread);
     let channels = [
         "bend.leak.colour[0]",
@@ -1162,12 +1200,14 @@ fn processor(camera: &Camera, rows: &mut Rows<'_>) {
     rows.choices("isp.ae_mode", settings(&modes, ae));
     let ae_tau = ae_tau_s.unwrap_or(isp.ae_tau_s);
     rows.number("isp.ae_tau_s", "s", fixed(0.01, 10.0, tau, ae_tau));
-    // [1, 1] swaps red and blue and stays a photograph; [1, 0] and [0, 1] develop a maze.
+    // [1, 1] swaps red and blue and stays a photograph; [1, 0] and [0, 1] develop a maze
+    // under a magenta or green cast, which so many other bends' colour-phase faults share
+    // that it stays the rarer setting.
     let phases = [
         ("[0, 0]", 0.0, 0.0),
-        ("[1, 1]", 1.0, 0.3),
-        ("[1, 0]", 0.0, 0.35),
-        ("[0, 1]", 0.0, 0.35),
+        ("[1, 1]", 1.0, 0.6),
+        ("[1, 0]", 0.0, 0.2),
+        ("[0, 1]", 0.0, 0.2),
     ];
     let phase = phase_label(cfa_phase.unwrap_or([0, 0]));
     rows.choices("isp.cfa_phase", settings(&phases, &phase));
@@ -1206,9 +1246,12 @@ fn radii(camera: &Camera, rows: &mut Rows<'_>, presets: [Option<f64>; 3]) {
 /// The ranges of the `[drift]` section.
 ///
 /// A twentieth of a knob's working span is about where the hands start to show on the
-/// sample's pan; half of it sweeps a bend from barely there to nearly buried. Speeds run
-/// from a hand resting for minutes to a tremor; jogs from one in a long take to several
-/// a second.
+/// sample's pan; half of it sweeps a bend from barely there to nearly buried, and the
+/// wrecked end's two thirds is a bender who cannot leave the knobs alone. The knob's
+/// speeds run from a hand resting for minutes to a tremor; a roll's from a new heading
+/// every five seconds to one every two thirds of a second, which a stepping bend (the
+/// reclock, the rail) crosses a few times a second at most, so no band strobes. Jogs
+/// run from one in a long take to several a second.
 pub(crate) fn drift() -> DriftRanges {
     let Drift {
         wander_frac,
@@ -1217,8 +1260,8 @@ pub(crate) fn drift() -> DriftRanges {
     } = Drift::default();
     let max = Drift::MAX_RATE_HZ;
     DriftRanges {
-        wander_frac: linear(0.0, 1.0, 0.05, 0.5, wander_frac),
-        speed_hz: log([0.01, max, 0.01], 0.2, 3.0, speed_hz),
+        wander_frac: linear(0.0, 1.0, 0.05, 0.65, wander_frac),
+        speed_hz: log([0.01, max, 0.01], 0.2, 1.5, speed_hz),
         jog_hz: log([0.0, max, 0.001], 0.02, 1.0, jog_hz),
     }
 }

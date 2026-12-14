@@ -83,6 +83,11 @@ fn apply(
     band: Band,
     preset: &mut Preset,
 ) {
+    // In the order of `Section::ALL`, so a section that reads another finds it rolled:
+    // the reclock reads the rail that feeds its oscillator. Each section draws from its
+    // own stream, so the order changes no other value.
+    let mut plan: Vec<&(Section, Vec<Part>)> = plan.iter().collect();
+    plan.sort_by_key(|(section, _)| Section::ALL.iter().position(|s| s == section));
     for (section, parts) in plan {
         let stream = draw::stream_seed(seed, &format!("random.{}", section.name()));
         let mut draw = Draw::new(stream, severity, band);

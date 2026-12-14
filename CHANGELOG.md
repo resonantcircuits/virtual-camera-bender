@@ -5,6 +5,63 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Stage 23f
+
+The roller's feel, tuned by eye on the user's photographs at the gallery's 300 pixels,
+and the bender's hands tuned on clips (`docs/research/milestone6-tuning-notes.md`).
+
+#### Added
+
+- `vcb roll --hands`: rolls the bender's hands for a video, a `[drift]` section from the
+  same seed and band (`random::roll_drift`), into each new camera; with `--from` and no
+  `--family` or `--section` it rolls the hands alone and keeps the rest of the preset
+  (`a520-hpf-hands-7.toml`). The printed line and the file's first comment say so.
+- Tests: a rolled rail's trough crosses the AFE's lockout and a spike on it stays above
+  the processor's brownout; a gentle reclock runs free and one beside a rolled rail
+  holds its lines and is trimmed to the rail's mean; a bus roll never bridges a pin into
+  itself and keeps its gates off the top two bits and off a common bus; a description
+  names each part once; rolled hands grow quicker from gentle to wrecked and never
+  faster than 2 Hz; `vcb roll --hands` and `--from --hands`.
+
+#### Changed
+
+- The range table's clean and destroyed ends, set where each look first shows on a
+  300-pixel thumbnail and where it is heavy but leaves the scene: the sensor's heat
+  117 to 123 °C and raised bias 2.6 to 3.5 V over nominal, the SDRAM's heat 116 to
+  122 °C, the reset gate's drops 6 to 50 kHz of 100 to 400 periods and weak reset 0.23
+  to 0.13, the serial link 0.025 to 0.06, the transfer loss 200 ppm to 0.5 %, the
+  lateral colour 0.8 % to 2 %, the leak 0.15 to 0.55 times white, the defects' densities
+  and the bus's pins, pot and functions (the tuning note lists them all).
+- The rail always takes its sag and ripple, its troughs between 2.70 and 2.54 V, and a
+  roll lowers or drops spikes that would take it below the processor's brownout: no
+  band reaches the dead frame. The dying battery's core is the rail alone; the frame
+  buffer, whose stale content only a brownout showed, is its first guest.
+- The reclock: every gentle reclock runs free with 10 to 250 ppm of drift, which grades
+  from colour-phase bands to a lean; a held one's drift is sized from its window
+  (`tuning::LOCK_SLIP`); one beside a rolled rail holds its lines, its oscillator
+  trimmed to the sagging rail's mean and the ripple counted in its wander. Its drift
+  rate follows the severity, 9 to 3 Hz.
+- The bus never bridges a pin into itself, its inverter and divider never drive D10 or
+  D11 nor sit on a common bus, and patch resistors, which leave the frame nearly clean,
+  are fitted in a quarter of gentle buses (three fifths before).
+- A whole camera aims for one to three sections (one to four before), and a second
+  story mixes in with a chance of 0.1 to 0.25; ribbon damage weighs 1.2 and the
+  firmware 0.8. Over 100 rolls per band on three photographs, by eye: gentle rolls
+  that look clean 44 to 20, broken rolls that bury their scene 19 to 5, wrecked
+  frames flat, black or white 14 to 4 and with nothing of the scene 37 to 16.
+- Names and descriptions in a photographer's words, each part named once: the camera
+  words `Sensor`, `Lens` and `Memory` became `Clicker`, `Cam` and `Snapshot`, `Humming`
+  and `Leaky` became `Rusty` and `Dented`; one phrase for the sensor (`a sensor heated
+  to 121 °C with bad columns`) and one for the SDRAM (`a memory chip at 120 °C with pin
+  a9 flickering low`); plain words for the CDS lag, the white balance, the tone curve,
+  the mosaic phase and the JPEG quality; frequencies with two or three digits and their
+  article.
+- The bender's hands: the speed follows the severity like the wander, 0.2 to 1.5 Hz,
+  and the wrecked wander reaches 0.65 of a knob's working span; the CDS lag, read in
+  whole pixel periods, holds still (a hand on it flooded the frame green and back).
+- The pinned bytes of `tests/random.rs` and `tests/drift.rs`.
+- No golden changes.
+
 ### Stage 23d
 
 The lab, a batch of rolled cameras in the gallery, and the bender's hands in the app.

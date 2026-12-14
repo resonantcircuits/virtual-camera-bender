@@ -19,14 +19,17 @@ const SEPARATOR: &str = ": ";
 const MAX_NAME: usize = 40;
 
 /// Adjectives of a gentle camera's name.
+///
+/// None names a fault the camera may not have (a hum, a leak), since the description
+/// that follows says what is wrong.
 const GENTLE_WORDS: [&str; 10] = [
-    "Tired", "Foggy", "Loose", "Dusty", "Sleepy", "Faded", "Wobbly", "Humming", "Drowsy", "Musty",
+    "Tired", "Foggy", "Loose", "Dusty", "Sleepy", "Faded", "Wobbly", "Rusty", "Drowsy", "Musty",
 ];
 
 /// Adjectives of a broken camera's name.
 const BROKEN_WORDS: [&str; 10] = [
-    "Bent", "Cracked", "Glitched", "Leaky", "Twitchy", "Scorched", "Bruised", "Haunted", "Rattled",
-    "Warped",
+    "Bent", "Cracked", "Glitched", "Dented", "Twitchy", "Scorched", "Bruised", "Haunted",
+    "Rattled", "Warped",
 ];
 
 /// Adjectives of a wrecked camera's name.
@@ -44,9 +47,12 @@ const WRECKED_WORDS: [&str; 10] = [
 ];
 
 /// The second word of a camera's name, as the legacy's cores: what the camera is.
+///
+/// Words for the whole camera, not its parts, so a name never repeats a part the
+/// description names (`"Loose Lens-24: a decentred lens"`).
 const CAMERA_WORDS: [&str; 12] = [
-    "Pocket", "Digicam", "Compact", "Shooter", "Snapper", "Sensor", "Brick", "Eye", "Box", "Zoom",
-    "Lens", "Memory",
+    "Pocket", "Digicam", "Compact", "Shooter", "Snapper", "Clicker", "Brick", "Eye", "Box", "Zoom",
+    "Cam", "Snapshot",
 ];
 
 /// Draws a camera's name for the roll of `seed` at `severity`: two words and a number.
@@ -131,10 +137,11 @@ pub fn file_stem(preset: &Preset) -> Option<String> {
 
 /// Writes a one-line description of `preset` that starts with `name`.
 ///
-/// The line names what each section of the preset does, in signal order, and keeps
-/// as many as fit in the 200 characters a description may hold: `"Dusty Box-41: a
-/// 118 °C sensor, a sagging rail with 12 Hz ripple."`. It reads the preset alone, so
-/// it describes a hand-edited or re-rolled preset as well as a fresh roll.
+/// The line says what is wrong with each part of the camera the preset bends, in signal
+/// order and in a photographer's words, naming each part once, and keeps as many as
+/// fit in the 200 characters a description may hold: `"Dusty Box-41: a sensor heated
+/// to 118 °C and a sagging supply rail with 12 Hz ripple."`. It reads the preset
+/// alone, so it describes a hand-edited or re-rolled preset as well as a fresh roll.
 ///
 /// # Examples
 ///
@@ -185,12 +192,60 @@ fn join(phrases: &[String]) -> String {
 fn phrases(preset: &Preset) -> Vec<String> {
     let bend = &preset.bend;
     let mut phrases = Vec::new();
+    light_phrases(preset, &mut phrases);
+    sensor_phrases(preset, &mut phrases);
+    if let Some(clocks) = &bend.clocks {
+        let mut faults = Vec::new();
+        if clocks.cte.is_some() {
+            faults.push("smeared charge");
+        }
+        if clocks.v_pulse_drop_hz > 0.0 {
+            faults.push("stalled rows");
+        }
+        if clocks.h_glitch_hz > 0.0 {
+            faults.push("sheared bands");
+        }
+        let faults: Vec<String> = faults.into_iter().map(str::to_owned).collect();
+        phrases.push(if faults.is_empty() {
+            "tampered readout clocks".to_owned()
+        } else {
+            format!("readout clocks with {}", join(&faults))
+        });
+    }
+    if let Some(reset) = &bend.reset {
+        phrases.push(
+            match (reset.drop_hz > 0.0, reset.reset_frac < 1.0) {
+                (true, true) => "a weak, flaky reset gate",
+                (true, false) => "a flaky reset gate",
+                (false, true) => "a weak reset gate",
+                (false, false) => "a reset gate rewired",
+            }
+            .to_owned(),
+        );
+    }
+    afe_phrases(preset, &mut phrases);
+    if bend.serial.is_some() {
+        phrases.push("a noisy serial link".to_owned());
+    }
+    supply_phrases(preset, &mut phrases);
+    bus_phrases(preset, &mut phrases);
+    memory_phrases(preset, &mut phrases);
+    processor_phrases(preset, &mut phrases);
+    phrases
+}
+
+/// The phrases of the light's path: the IR-cut filter, the lens and the leak.
+fn light_phrases(preset: &Preset, phrases: &mut Vec<String>) {
+    let bend = &preset.bend;
     if let Some(optics) = &bend.optics {
         let pulled = optics.ir_cut_pulled_frac;
         if pulled >= 0.95 {
             phrases.push("the IR-cut filter removed".to_owned());
         } else if pulled > 0.0 {
-            phrases.push(format!("the IR-cut filter {:.0} % off", pulled * 100.0));
+            phrases.push(format!(
+                "the IR-cut filter slid {:.0} % aside",
+                pulled * 100.0
+            ));
         }
         if optics.lateral_ca_frac.is_some() || optics.decentre_frac != [0.0, 0.0] {
             phrases.push("a decentred lens".to_owned());
@@ -214,39 +269,11 @@ fn phrases(preset: &Preset) -> Vec<String> {
         };
         phrases.push(format!("a light leak from the {edge}{through}"));
     }
-    sensor_phrases(preset, &mut phrases);
-    if let Some(clocks) = &bend.clocks {
-        let mut faults = Vec::new();
-        if clocks.cte.is_some() {
-            faults.push("transfer loss".to_owned());
-        }
-        if clocks.v_pulse_drop_hz > 0.0 {
-            faults.push("vertical stalls".to_owned());
-        }
-        if clocks.h_glitch_hz > 0.0 {
-            faults.push("sheared register bands".to_owned());
-        }
-        if faults.is_empty() {
-            phrases.push("tampered CCD clocks".to_owned());
-        } else {
-            phrases.push(format!("CCD clocks with {}", join(&faults)));
-        }
-    }
-    if let Some(reset) = &bend.reset {
-        phrases.push(
-            match (reset.drop_hz > 0.0, reset.reset_frac < 1.0) {
-                (true, true) => "a weak, flaky reset gate",
-                (true, false) => "a flaky reset gate",
-                (false, true) => "a weak reset gate",
-                (false, false) => "a reset gate rewired",
-            }
-            .to_owned(),
-        );
-    }
-    afe_phrases(preset, &mut phrases);
-    if bend.serial.is_some() {
-        phrases.push("a noisy serial link".to_owned());
-    }
+}
+
+/// The phrases of the supply rail and the pixel clock that may follow it.
+fn supply_phrases(preset: &Preset, phrases: &mut Vec<String>) {
+    let bend = &preset.bend;
     if let Some(rail) = &bend.rail {
         let sagging = rail.load_ma > 0.0 || rail.source_ohm.is_some();
         let mut with = Vec::new();
@@ -257,9 +284,9 @@ fn phrases(preset: &Preset) -> Vec<String> {
             with.push("load spikes".to_owned());
         }
         let base = if sagging {
-            "a sagging rail"
+            "a sagging supply rail"
         } else {
-            "the rail"
+            "the supply rail"
         };
         phrases.push(if with.is_empty() {
             base.to_owned()
@@ -268,57 +295,65 @@ fn phrases(preset: &Preset) -> Vec<String> {
         });
     }
     if let Some(clock) = &bend.clock {
+        // The rail's phrase comes first and names the supply.
+        let rippling = bend.rail.map(|rail| rail.ripple_mv > 0.0);
         phrases.push(
-            if clock.drift_ppm > 0.0 {
-                "the timing generator on a wandering oscillator"
-            } else {
-                "the timing generator reclocked"
+            match (rippling, clock.drift_ppm > 0.0) {
+                (Some(true), _) => "a pixel clock following the ripple",
+                (Some(false), _) => "a pixel clock following the supply",
+                (None, true) => "a wandering pixel clock",
+                (None, false) => "a detuned pixel clock",
             }
             .to_owned(),
         );
     }
-    bus_phrases(preset, &mut phrases);
-    memory_phrases(preset, &mut phrases);
-    processor_phrases(preset, &mut phrases);
-    phrases
 }
 
+/// One phrase for the sensor: its heat, its substrate bias and its defects together.
 fn sensor_phrases(preset: &Preset, phrases: &mut Vec<String>) {
+    let exposure = preset.sensor.and_then(|sensor| sensor.exposure_s);
     let Some(sensor) = &preset.bend.sensor else {
-        if let Some(exposure) = preset.sensor.and_then(|sensor| sensor.exposure_s) {
-            phrases.push(format!("a {} exposure", exposure_text(exposure)));
+        if let Some(exposure) = exposure {
+            phrases.push(format!("{} exposure", article(&exposure_text(exposure))));
         }
         return;
     };
+    let mut how = Vec::new();
     if let Some(temperature) = sensor.temperature_c {
-        phrases.push(format!("a {temperature:.0} °C sensor"));
+        how.push(format!("heated to {temperature:.0} °C"));
     }
     if let Some(bias) = sensor.substrate_v {
-        let exposure = preset.sensor.and_then(|sensor| sensor.exposure_s);
-        phrases.push(match exposure {
+        how.push(match exposure {
             Some(exposure) => format!(
-                "the substrate bias at {bias:.1} V under a {} exposure",
-                exposure_text(exposure)
+                "biased to {bias:.1} V under {} exposure",
+                article(&exposure_text(exposure))
             ),
-            None => format!("the substrate bias at {bias:.1} V"),
+            None => format!("biased to {bias:.1} V"),
         });
-    } else if let Some(exposure) = preset.sensor.and_then(|sensor| sensor.exposure_s) {
-        phrases.push(format!("a {} exposure", exposure_text(exposure)));
+    } else if let Some(exposure) = exposure {
+        how.push(format!(
+            "under {} exposure",
+            article(&exposure_text(exposure))
+        ));
     }
-    if sensor.has_defects() {
+    let defects = sensor.has_defects().then(|| {
         let columns = sensor.dead_columns_per_mpix
             + sensor.hot_columns_per_mpix
             + sensor.trap_columns_per_mpix;
         let clusters = sensor.dead_clusters_per_mpix + sensor.hot_clusters_per_mpix;
-        phrases.push(
-            match (columns > 0.0, clusters > 0.0) {
-                (true, true) => "a CCD with bad columns and clusters",
-                (true, false) => "a CCD with bad columns",
-                _ => "a CCD with bad clusters",
-            }
-            .to_owned(),
-        );
-    }
+        match (columns > 0.0, clusters > 0.0) {
+            (true, true) => "bad columns and clusters",
+            (true, false) => "bad columns",
+            _ => "bad clusters",
+        }
+    });
+    let phrase = match (how.is_empty(), defects) {
+        (true, Some(defects)) => format!("a sensor with {defects}"),
+        (false, Some(defects)) => format!("a sensor {} with {defects}", join(&how)),
+        (false, None) => format!("a sensor {}", join(&how)),
+        (true, None) => return,
+    };
+    phrases.push(phrase);
 }
 
 fn afe_phrases(preset: &Preset, phrases: &mut Vec<String>) {
@@ -326,21 +361,21 @@ fn afe_phrases(preset: &Preset, phrases: &mut Vec<String>) {
         return;
     };
     if let Some(inject) = &afe.inject {
-        let wave = match inject.wave {
-            Wave::Sine if inject.freq_hz <= 60.0 => "hum",
-            Wave::Sine => "sine",
-            Wave::Square => "square",
-            Wave::Saw => "sawtooth",
-            Wave::Noise => "noise",
-        };
-        phrases.push(format!("a {} {wave} in the AFE", frequency(inject.freq_hz)));
+        let hz = frequency(inject.freq_hz);
+        phrases.push(match inject.wave {
+            Wave::Sine if inject.freq_hz <= 60.0 => format!("{} hum in the AFE", article(&hz)),
+            Wave::Sine => format!("{} sine in the AFE", article(&hz)),
+            Wave::Square => format!("{} square wave in the AFE", article(&hz)),
+            Wave::Saw => format!("{} sawtooth in the AFE", article(&hz)),
+            Wave::Noise => format!("{hz} noise in the AFE"),
+        });
     }
     if afe.gain_mod.is_some() {
         phrases.push("pumping gain".to_owned());
     }
     if afe.cds_lag_px > 0.0 && afe.cds_mix > 0.0 {
         phrases.push(format!(
-            "the CDS sampling {:.0} pixels late",
+            "the reset level sampled {:.0} pixels late",
             afe.cds_lag_px
         ));
     }
@@ -360,9 +395,9 @@ fn bus_phrases(preset: &Preset, phrases: &mut Vec<String>) {
         Target::Gnd => "ground".to_owned(),
     };
     let via = match bus.function {
-        Function::Bypass => format!("a {} capacitor", capacitance(bus.cap_uf)),
-        Function::Invert => "the inverter".to_owned(),
-        Function::Divide => "the divider".to_owned(),
+        Function::Bypass => format!("{} capacitor", article(&capacitance(bus.cap_uf))),
+        Function::Invert => "an inverter".to_owned(),
+        Function::Divide => "a divider".to_owned(),
     };
     let common = if bus.common_bus {
         " on a common bus"
@@ -375,6 +410,7 @@ fn bus_phrases(preset: &Preset, phrases: &mut Vec<String>) {
     ));
 }
 
+/// One phrase for the frame buffer: its faulty pins, its heat and the JPEG in its reach.
 fn memory_phrases(preset: &Preset, phrases: &mut Vec<String>) {
     let Some(memory) = &preset.bend.memory else {
         return;
@@ -390,7 +426,7 @@ fn memory_phrases(preset: &Preset, phrases: &mut Vec<String>) {
         };
         format!("{letter}{pin} {what}")
     };
-    let raw_faults: Vec<String> = memory
+    let faults: Vec<String> = memory
         .faults
         .iter()
         .map(|f| fault('a', f.pin, f.kind, f.with, f.on_frac.is_some()))
@@ -401,55 +437,81 @@ fn memory_phrases(preset: &Preset, phrases: &mut Vec<String>) {
                 .map(|f| fault('d', f.pin, f.kind, f.with, f.on_frac.is_some())),
         )
         .collect();
-    match raw_faults.as_slice() {
-        [] => {}
-        [only] => phrases.push(format!("SDRAM pin {only}")),
-        [first, second] => phrases.push(format!("SDRAM pin {first}, pin {second}")),
-        many => phrases.push(format!("{} faulted SDRAM pins", many.len())),
-    }
-    if let Some(temperature) = memory.temperature_c {
-        phrases.push(format!("a {temperature:.0} °C SDRAM"));
-    }
+    let pins = match faults.as_slice() {
+        [] => None,
+        [only] => Some(format!("pin {only}")),
+        [first, second] => Some(format!("pins {first} and {second}")),
+        many => Some(format!("{} faulty pins", many.len())),
+    };
+    let heat = memory
+        .temperature_c
+        .map(|temperature| format!("at {temperature:.0} °C"));
+    let mut phrase = match (heat, pins) {
+        (Some(heat), Some(pins)) => format!("a memory chip {heat} with {pins}"),
+        (Some(heat), None) => format!("a memory chip {heat}"),
+        (None, Some(pins)) => format!("memory {pins}"),
+        (None, None) => "the frame buffer in play".to_owned(),
+    };
     if memory.reaches_jpeg {
-        phrases.push("the JPEG in the bent chip".to_owned());
+        phrase.push_str(" under the saved JPEG");
     }
-    if raw_faults.is_empty() && memory.temperature_c.is_none() && !memory.reaches_jpeg {
-        phrases.push("the frame buffer's stale content".to_owned());
-    }
+    phrases.push(phrase);
 }
 
 fn processor_phrases(preset: &Preset, phrases: &mut Vec<String>) {
     if let Some(isp) = &preset.isp {
         match isp.wb {
-            Some(WbMode::Auto) => phrases.push("grey-world balance".to_owned()),
+            Some(WbMode::Auto) => phrases.push("auto white balance".to_owned()),
             Some(WbMode::Servo) => phrases.push("a hunting white balance".to_owned()),
             _ if isp.wb_r_gain.is_some() || isp.wb_b_gain.is_some() => {
-                phrases.push("wrong white balance gains".to_owned());
+                phrases.push("a wrong white balance".to_owned());
             }
             _ => {}
         }
         match isp.ae_mode {
-            Some(AeMode::Scene) => phrases.push("scene metering".to_owned()),
+            Some(AeMode::Scene) => phrases.push("auto exposure".to_owned()),
             Some(AeMode::Servo) => phrases.push("a hunting exposure".to_owned()),
             _ => {}
         }
-        if isp.tone_contrast.is_some() || isp.tone_toe.is_some() || isp.tone_shoulder.is_some() {
-            phrases.push("a reshaped tone curve".to_owned());
+        match isp.tone_contrast {
+            Some(contrast) if contrast > 1.0 => phrases.push("harsh contrast".to_owned()),
+            Some(_) => phrases.push("flat contrast".to_owned()),
+            None if isp.tone_toe.is_some() || isp.tone_shoulder.is_some() => {
+                phrases.push("a reshaped tone curve".to_owned());
+            }
+            None => {}
         }
         match isp.cfa_phase {
-            Some([1, 1]) => phrases.push("red and blue swapped in the demosaic".to_owned()),
+            Some([1, 1]) => phrases.push("red and blue swapped".to_owned()),
             Some([0, 0]) | None => {}
-            Some(_) => phrases.push("the demosaic a site off".to_owned()),
+            Some(_) => phrases.push("a misaligned colour mosaic".to_owned()),
         }
         if isp.sharpen_gain.is_some() {
-            phrases.push("resharpened edges".to_owned());
+            phrases.push("oversharpened edges".to_owned());
         }
     }
     match preset.readout.jpeg {
-        Some(Quality::Normal) => phrases.push("normal-quality JPEG".to_owned()),
-        Some(Quality::Fine) => phrases.push("fine-quality JPEG".to_owned()),
-        Some(Quality::Superfine) => phrases.push("superfine JPEG".to_owned()),
+        Some(Quality::Normal) => phrases.push("JPEG at normal quality".to_owned()),
+        Some(Quality::Fine) => phrases.push("JPEG at fine quality".to_owned()),
+        Some(Quality::Superfine) => phrases.push("JPEG at superfine quality".to_owned()),
         None => {}
+    }
+}
+
+/// `quantity` with its indefinite article, as it is read aloud: `"a 50 Hz"`, `"an 8.6 kHz"`.
+///
+/// "An" before a number read starting with a vowel sound: eight, eleven, eighteen,
+/// eighty, eight hundred and the thousands of those.
+fn article(quantity: &str) -> String {
+    let digits: String = quantity.chars().take_while(char::is_ascii_digit).collect();
+    let an = match digits.len() {
+        2 | 5 => digits.starts_with('8') || digits.starts_with("11") || digits.starts_with("18"),
+        _ => digits.starts_with('8'),
+    };
+    if an {
+        format!("an {quantity}")
+    } else {
+        format!("a {quantity}")
     }
 }
 
@@ -458,16 +520,19 @@ fn same_colour(a: [f64; 3], b: [f64; 3]) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9)
 }
 
-/// A frequency for a description: `"50 Hz"`, `"1.2 kHz"`, `"13.6 MHz"`.
+/// A frequency for a description, two or three digits: `"50 Hz"`, `"1.2 kHz"`, `"36 kHz"`, `"13.4 MHz"`.
 fn frequency(hz: f64) -> String {
-    if hz >= 1e6 {
-        format!("{:.1} MHz", hz * 1e-6)
+    let (value, unit) = if hz >= 1e6 {
+        (hz * 1e-6, "MHz")
     } else if hz >= 1e3 {
-        format!("{:.1} kHz", hz * 1e-3)
-    } else if hz >= 10.0 {
-        format!("{hz:.0} Hz")
+        (hz * 1e-3, "kHz")
     } else {
-        format!("{hz:.1} Hz")
+        (hz, "Hz")
+    };
+    if value >= 10.0 {
+        format!("{value:.0} {unit}")
+    } else {
+        format!("{value:.1} {unit}")
     }
 }
 

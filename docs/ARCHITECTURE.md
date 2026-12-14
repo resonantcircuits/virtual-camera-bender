@@ -1239,8 +1239,10 @@ bounds and scale (linear, logarithmic down to a smallest step, or logarithmic in
 loss `1 - value` for the transfer efficiency), its clean and destroyed ends and its
 default; a discrete one holds its settings with weights at either end and how many a
 roll picks (pins); a switch its chance at either end. The clean end is where a field's
-look starts to show on the sample, the destroyed end where it nearly buries the scene,
-read from the shipped presets and the tuning notes, not the knob's limits. A few ranges
+look starts to show on a 300-pixel thumbnail (the gallery's), the destroyed end where
+it is heavy but still leaves the scene, since a wrecked roll stacks three of them;
+stage 23f set them by eye on the user's photographs
+(`docs/research/milestone6-tuning-notes.md`), not at the knob's limits. A few ranges
 follow the camera: the substrate bias turns 4 V either way of its nominal bias, the
 bus pins are those its ADC has within the bend's banks, the SDRAM's pins those it has,
 and a field that replaces a camera value defaults to that value. Each section's ranges
@@ -1261,11 +1263,22 @@ families group them by the camera's stages: optics (`optics`, `leak`), sensor, r
 processor. A section takes parts, the aspects of its bend a bender works on (the
 rail's sag, ripple and spikes; the SDRAM's address pins, data pins, heat and
 compressed buffer); a roll takes more as the severity grows. Two rules keep a roll
-from doing nothing or everything: the rail always takes its ripple, which carries its
-look (a steady sag shows only through the third of a stop the AFE's lockout allows),
-and a contact under the compressed buffer takes the memory section alone, since a
-solid pin or a hot chip beside it breaks the scan from its first bytes and the frame
-develops grey. An optics roll that wants only the lens sets `ir_cut_pulled_frac = 0`,
+from doing nothing or everything: the rail always takes its sag and its ripple, whose
+troughs carry its look past the AFE's lockout (ripple alone stays above it, and a
+steady sag shows only through the third of a stop the lockout allows), and a contact
+under the compressed buffer takes the memory section alone, since a solid pin or a
+hot chip beside it breaks the scan from its first bytes and the frame develops grey.
+A few values are kept consistent with others in the same roll. A spike on the
+ripple's trough leaves the rail above the processor's brownout, so no roll reaches the
+dead frame: a spike with too little room is lowered, or left out below 15 mA. The bus
+never bridges a pin into itself, the inverter and the divider never drive D10 or D11
+(a gate's output there turns the frame to noise or a flat field), and a gate never
+sits on a common bus. The reclock has two regimes (below, "Feel"); a reclock rolled
+beside a rail holds its lines, its window no narrower than the ripple's slip allows at
+the severity, its drift what the ripple leaves, and its oscillator trimmed to the
+sagging rail's mean. The sections roll in the order of `Section::ALL`, which puts the
+rail before the reclock; each draws from its own stream, so the order changes no
+other value. An optics roll that wants only the lens sets `ir_cut_pulled_frac = 0`,
 since the section's default pulls the filter.
 
 **Severity.** A roll draws one latent severity in its band (gentle 0.06 to 0.22, broken
@@ -1280,17 +1293,19 @@ its fraction rounded up with its own probability. Draws are fresh, so rolls wand
 instead of ratcheting. Gentle, broken and wrecked rolls of the same seed keep their
 archetype, their camera's name and its number, and differ in how badly they bend.
 
-**Composition.** A whole-camera roll aims for one to four sections, growing with the
-severity, and picks an archetype, a story of what the bender did: the solder bridge
-(the bus), the dying battery (the rail's sag, ripple and spikes with the frame buffer
-in play, which a brownout shows), the heat gun (the sensor's and the SDRAM's heat),
+**Composition.** A whole-camera roll aims for one to three sections, growing with the
+severity (one, now and then two, for gentle, two for broken, three for wrecked), and
+picks an archetype, a story of what the bender did: the solder bridge (the bus), the
+dying battery (the rail's sag, ripple and spikes; the frame buffer among its guests,
+since the brownout that would show its stale content is out of reach), the heat gun (the sensor's and the SDRAM's heat),
 ribbon damage (the transfer clocks, the reset gate, the serial link, shuffled),
 the reclock (the oscillator with the rail's ripple, which the oscillator follows), the
 open body (the leak, the IR-cut filter and the processor's white balance), the card rot
 (a contact under the compressed buffer with the JPEG quality), interference (the AFE),
 the knock (a decentred lens with a damaged CCD) and the firmware (the processor's
 mosaic phase and JPEG quality). From the middle of the scale a second story may mix
-in, then guest sections fill the roll, the story's first. The transfer clocks, the
+in (a chance of 0.1 at severity 0.5 to 0.25 at 1), then guest sections fill the roll,
+the story's first. The transfer clocks, the
 AFE with its reset gate and serial link, the bus, the reclock, the rail and the frame
 buffer compound in the raw domain, so a roll patches in at most one of them when
 gentle, two when broken and three in the worse part of the wrecked band. A family roll
@@ -1301,50 +1316,78 @@ section roll rebuilds one section whatever the cap, and `random::clear` resets o
 
 **Names.** A preset has no name field and its file's name is its stem, so a rolled
 preset's name leads its description: two words from seeded lists (an adjective from
-the band's list and what the camera is) and a number, then a line composed from the
-sections the preset holds, in signal order, as many as fit the description's 200
-characters (`"Dusty Box-41: a 118 °C sensor, a sagging rail with 12 Hz ripple."`).
+the band's list and what the camera is, never one of its parts) and a number, then a
+line composed from the sections the preset holds, in signal order and in a
+photographer's words, naming each part once, as many as fit the description's 200
+characters (`"Dusty Box-41: a sensor heated to 118 °C and a sagging supply rail with 12
+Hz ripple."`).
 `random::name` reads the name back, `random::file_stem` makes `a520-dusty-box-41` of
 it, and `random::describe` writes a description of any preset, so a family or section
 roll, which leaves the description alone, can be described anew.
 
 **Feel.** The ranges' ends live in `random/table.rs` and every other curve and weight
 of a roll (bands, jitter, caps, parts and their weights, archetypes, registers of
-oscillator frequencies, tints of a leak) in `random/tuning.rs`, for stage 23f to tune
-by eye. On the sample at 300 pixels the first values give gentle rolls that read as a
-photograph with one thing wrong, broken rolls with strong damage over a scene that
-reads, and wrecked rolls that keep the scene in about half the frames: stacked
-compounding circuits, the rail's brownout (the frame black from the trough on) and the
-reclock bury it in the rest. Two bends step rather than grade: the reclock holds until
-the drift's slip outruns the line-start window and then shears, and the rail shows
-soft bands until a trough crosses the AFE's lockout. A contact under the compressed
-buffer seldom hits a thumbnail's short scan, so card-rot rolls look clean in the
-gallery more often than at native size.
+oscillator frequencies, tints of a leak) in `random/tuning.rs`. Stage 23f tuned them
+by eye on three of the user's photographs at the gallery's 300 pixels
+(`docs/research/milestone6-tuning-notes.md`): of 100 rolls per band, 20 gentle rolls
+look clean (44 before; 12 of them on a night photograph, whose black hides bars and
+speckle) and 6 too strong; 5 broken rolls bury their scene (19 before) and 20 look
+gentle; 4 wrecked rolls are a flat, black or white frame (14 before) and 16 keep
+nothing of the scene (37 before). On the test scene the mean distance from the clean
+camera is 24, 51 and 78 levels for gentle, broken and wrecked, at 1.8, 2.4 and 2.9
+sections a roll. Two bends step rather than grade. The rail shows soft bands until a
+trough crosses the AFE's lockout, then a dark bar at each trough; its ends take the
+trough from 2.70 V to 2.54 V, a thin bar to a third of the frame in bars, and the
+brownout stays out of reach. The reclock held by a line-start window shows nothing
+until the slip outruns the window and then shears by much of the frame, a step that
+depends on the drift's phase; free-running, the line counter adds up the slip, and the
+picture grades from bands of colour phase (tens of parts per million) through a wobble
+to a lean behind a wedge of blanking (250 ppm). Every gentle reclock runs free; from
+the middle of the scale some hold (`tuning::FREE_RUN_CHANCE`), their drift sized from
+their window (`tuning::LOCK_SLIP`, the slip per line against the window, 0.8 to 1.5 in
+the broken band, 1.9 to 3 in the wrecked). The thumbnail reads some bends harder than
+a native render fitted to the screen: the sensor's and the SDRAM's heat and the
+defects, whose count stays the same on a small sensor, show at 300 pixels and fade at
+native size, and an SDRAM address contact folds a thumbnail's small raw differently; a
+reclock fed by a rail shows more colour phase at native size. A contact under the
+compressed buffer seldom hits a thumbnail's short scan, so card-rot rolls look clean
+in the gallery more often than at native size.
 
 **Motion.** Each range also says how the bender's hands move its field during a video
 (`Range::motion`, section 11): a number wanders, a setting or a switch jogs, unless the
 table holds it still with a reason (`Motion::Fixed`). Held still are the parts of the
 unit and its build: the sensor's defects, the bus bend's capacitor and patch resistors
-(soldered in, where the pot is the knob), the lens's lateral colour (the glass), the
-oscillator part's supply sensitivity and the processor's line-start window; the
+(soldered in, where the pot is the knob), the CDS lag (a capacitor on the clamp's
+timing line, read in whole pixel periods, so a hand on it would flood the frame green
+and back), the lens's lateral colour (the glass), the oscillator part's supply
+sensitivity and the processor's line-start window; the
 scene's near-infrared estimate (`nir_weights`, `foliage_nir`, `nir_scale`), which is no
 part of the camera; the leak's edge and its light's colour and spectrum (where the body
 is open and what the light passes through); where the compressed buffer sits
 (`reaches_jpeg`); the photographer's exposure; and every setting of the processor's
 firmware, `[isp]` and the JPEG quality. `Ranges::drift()` holds the ranges of the
 `[drift]` section's three fields, outside the twelve sections, since drift belongs to
-no stage of the camera: `wander_frac` 0 to 1 (clean 0.05, destroyed 0.5), `speed_hz`
-0.01 to 10 Hz on a logarithmic knob and `jog_hz` 0 to 10 Hz, also logarithmic. Drift
+no stage of the camera: `wander_frac` 0 to 1 (clean 0.05, destroyed 0.65), `speed_hz`
+0.01 to 10 Hz on a logarithmic knob (clean 0.2, destroyed 1.5) and `jog_hz` 0 to 10
+Hz, also logarithmic (clean 0.02, destroyed 1). Drift
 is no section of the roller, whose sections and families are the camera's stages;
 `random::roll_drift(seed, band)` rolls a `[drift]` section on its own, from a stream of
 its own at the latent severity a camera of the same seed and band takes, so the app
-gives a new camera rolled for a video its hands without changing any roll. The wander
-follows the severity along its range, jittered, as a bend's strength does; the speed
-sets the motion's kind and is drawn anywhere between its ends; jogs, which turn a bend
-into another at once, come in a minority of rolls (a chance of 0.1 at severity 0 to
-0.5 at 1) and then at most half way along their range's curve, about one every seven
-seconds. Values have two significant digits. These first values are stage 23f's to
-tune (`random/tuning.rs`).
+gives a new camera rolled for a video its hands without changing any roll, and `vcb
+roll --hands` writes them into the file. The wander and the speed follow the severity
+along their ranges, jittered, as a bend's strength does: a gentle bender's hand rests
+on a knob (a tenth of its span, a new heading every three or four seconds), a wrecked
+one cannot leave the knobs alone (more than half the span, a new heading about every
+second), and none moves fast enough to flip a stepping bend every few frames. Jogs,
+which turn a bend into another at once, come in a minority of rolls (a chance of 0.1
+at severity 0 to 0.5 at 1) and then at most half way along their range's curve, about
+one every seven seconds. Values have two significant digits. Over 400 seeds per band
+the mean wander is 0.13, 0.36 and 0.58 and the mean speed 0.27, 0.58 and 1.2 Hz, and
+66, 114 and 175 rolls jog. On a pan rendered in movie mode the hands add no
+frame-to-frame flicker beyond the camera's own: the rail's bars and a reclock's shear
+already move from frame to frame, since the ripple and the drift do not lock to the
+frame rate. A hand on the bus turns its pot, which moves the bend's look only near its
+steps, so on the bus the hands show mostly through the DIP-switch jogs.
 
 ## 11. The bender's hands
 
