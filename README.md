@@ -75,7 +75,8 @@ vcb inspect --preset presets/a520-hpf.toml --input samples/sample-01.jpg
 `vcb presets` lists the preset files and their bends. Every rendering command and
 `inspect` accept `--mode still|movie`, `--resolution match-input|native`,
 `--long-edge <px>` (a match-input sensor at most that long, so the bends read at the
-scale of the app's previews) and `--seed` to override the preset; `render-video` also takes `--max-dimension`, `--quality`, `--codec h264|prores`
+scale of the app's previews), `--jpeg superfine|fine|normal` (the quality the camera
+writes, one of its own tables) and `--seed` to override the preset; `render-video` also takes `--max-dimension`, `--quality`, `--codec h264|prores`
 and `--fps`. `vcb help <command>` lists the rest.
 
 ## Desktop app
@@ -86,11 +87,12 @@ file, open an image or a video with "Open…" or drop it on the window. Run it f
 repository root so it finds `cameras/` (or set `VCB_CAMERAS`) and the `presets/` list,
 or build `target/Virtual Camera Bender.app` with `scripts/bundle-macos.sh`, which
 carries both. The inspector holds every stage in signal order, in physical units:
-scene and the IR-cut filter, the sensor with its temperature, substrate bias and
-light leak, readout, the transfer-clock and analog-front-end bends with the reset
+scene, the IR-cut filter and the lens's lateral colour and centring, the sensor with
+its temperature, substrate bias, column and cluster defects and light leak, readout
+with the JPEG quality, the transfer-clock and analog-front-end bends with the reset
 gate and the serial link, the bus bend as a front panel, the master clock, the
-processor overrides, the SDRAM's temperature, address pins and data pins and the
-supply rail, under a signal-path strip that lights every bent stage. Dragging a control shows
+processor overrides with its mosaic phase, the SDRAM's temperature, address pins and
+data pins and the supply rail, under a signal-path strip that lights every bent stage. Dragging a control shows
 a 720-pixel preview and releasing it renders the full frame; the camera keeps running
 between renders until "Reset circuit". Videos get a scrubber, frame steps and play
 through the preview camera, and "Export video…" renders a clip to H.264 or ProRes in
@@ -106,10 +108,12 @@ black level, the 74HC logic, the supply rail and its failure thresholds, the ima
 processor's colour matrix and black clamp, the frame-buffer SDRAM's organisation and
 its cells' retention, and the measured JPEG tables. Every value carries
 a confidence letter and a pointer to its source in `docs/research/a520-technical.md`.
-A preset (`presets/*.toml`) names a camera, picks the readout mode and resolution, and
-declares the bends patched into it: which data lines feed the DIP bank, the capacitor
-and pot values, the inverter or divider, the target pin; how far the IR-cut filter has
-slid; the light leaking into the body; the sensor's temperature and substrate bias;
+A preset (`presets/*.toml`) names a camera, picks the readout mode, resolution and JPEG
+quality and the processor's settings, and declares the bends patched into it: which
+data lines feed the DIP bank, the capacitor and pot values, the inverter or divider,
+the target pin; how far the IR-cut filter has slid, and the lateral colour and axis of
+a reassembled lens; the light leaking into the body; the sensor's temperature,
+substrate bias and damaged columns and photosites;
 the reset gate's missed and weak pulses; the serial link's bit errors; the loads on the
 rail; the replacement oscillator; the faulted address and data pins, the SDRAM's
 temperature and whether the compressed buffer sits in the bent chip. It reads like a
@@ -151,13 +155,18 @@ The presets, all of the A520 (`presets/a520-<name>.toml`):
 | `reset-ghost` | AFE, CDS reset sample ten pixels late | a dark embossed relief with negative trails |
 | `a540-melt` | CCD vertical clocks, transfer loss and stalls | magenta drips away from the register, stalled stretches |
 | `a530-warp` | CCD horizontal register glitches | sheared bands, the odd ones in false magenta |
+| `zipper` | processor's mosaic phase one row off, auto white balance | a green-magenta maze at 1:1, a pale green sky over magenta water |
+| `broken-panel` | CCD dead, hot and trapping columns, dead and hot clusters | dark and bright lines across the portrait frame, coloured specks; bold on thumbnails |
+| `tourist` | Normal JPEG quality, a decentred lens with lateral colour | almost fine: soft blotches in the sky, colour fringes towards one side at 1:1 |
 
 Every preset carries a one-line description, shown in the app's gallery and by
 `vcb presets`. `hpf`, `div` and `inv` are tuned against photos of a real bent A520; the
 others are tuned by eye, since no reference images exist for those bends
 (`docs/research/milestone3-tuning-notes.md`, `docs/research/milestone4-tuning-notes.md`,
-`docs/research/milestone5-tuning-notes.md`); the last seven bring the JavaScript
-version's physics presets into the chain.
+`docs/research/milestone5-tuning-notes.md`, `docs/research/stage22-tuning-notes.md`);
+the seven from `cloud-solarizer` to `a530-warp` bring the JavaScript version's physics
+presets into the chain, and the last three its Zipper Mosaic, Broken Panel and, in
+spirit, its tourist's compact.
 
 ## Repository layout
 
@@ -188,15 +197,17 @@ frame-buffer bends beside the bus, CCD-clock and analog-front-end bends, with te
 presets, tested by the user and tagged `v0.3.0`. Milestone 4 adds the sensor,
 reset-gate, frame-buffer data-pin and retention, serial-link and light-leak bends and
 the compressed JPEG buffer in the bent SDRAM, with eleven presets. Milestone 5 adds the
-app's preset gallery and seven presets after the legacy gallery's physics presets. A GPU
-path and more cameras are later milestones.
+app's preset gallery and seven presets after the legacy gallery's physics presets.
+Stage 22 adds a preset's JPEG quality, the processor's mosaic phase, the lens's lateral
+colour with a decentred element and CCD column and cluster defects, with their controls
+and three presets. A GPU path and more cameras are later milestones.
 
 ## Legacy version
 
 The earlier JavaScript version, a browser editor with stylised effect modules, is
 tagged `v0.1.0-js` and lives on the `legacy-js` branch. Its README is kept in
-`docs/legacy/README-js.md`. Its presets do not carry over; seven of its physics presets
-have counterparts made with the chain's bends (`docs/research/legacy-presets-audit.md`).
+`docs/legacy/README-js.md`. Its presets do not carry over; ten of them have counterparts
+made with the chain's bends (`docs/research/legacy-presets-audit.md`).
 
 ## Licence
 

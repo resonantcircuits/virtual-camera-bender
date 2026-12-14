@@ -1,0 +1,26 @@
+# Canon PowerShot A520 whose processor reads the mosaic one row off: a green-magenta maze.
+# A capacitor on the timing generator's VD line delays the frame start past the next line pulse,
+# so the processor takes the sensor's second row for its first and its idea of the Bayer mosaic
+# is one row off the sensor's (`[isp] cfa_phase = [0, 1]`, a start-of-frame count off by one, as
+# the wrong sensor table in a firmware would be). The sensor and the AFE keep the true mosaic; the
+# processor's white balance, demosaic and metering read every site as its neighbour's colour, the
+# greens as red and blue and the reds and blues as green. At the daylight gains the frame turns
+# magenta; the camera is in auto white balance, so grey world takes the cast back to neutral and
+# leaves what the demosaic makes of the wrong sites: a fine maze of green and grey dots at 1:1,
+# a pale green sky over magenta water at the size of the screen, colour scrambled along every
+# edge. Previews and the gallery show the maze as a coarse grid, and the movie readout, whose
+# processor bins the columns, as stripes along the readout lines. Daylight white balance (`wb`
+# left out) gives the full magenta; `[1, 0]`, a column off, the same maze; `[1, 1]` swaps red and
+# blue under the wrong gains, an orange sky without a maze. The legacy gallery's Zipper Mosaic.
+# Tuned by eye on samples/sample-01.jpg: docs/research/stage22-tuning-notes.md.
+camera = "a520"
+description = "The processor reading the mosaic one row off: a green-magenta maze, colour scrambled at every edge."
+seed = 1
+
+[readout]
+mode = "still"
+resolution = "native"
+
+[isp]
+cfa_phase = [0, 1]                  # one row off: the frame start delayed past one line pulse
+wb = "auto"                         # auto white balance: grey world takes the magenta cast back, the maze stays

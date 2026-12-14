@@ -335,6 +335,9 @@ fn presets_lists_every_preset_file() {
         ("a520-reset-ghost", "afe"),
         ("a520-a540-melt", "clocks"),
         ("a520-a530-warp", "clocks"),
+        ("a520-zipper", "none"),
+        ("a520-broken-panel", "sensor"),
+        ("a520-tourist", "optics"),
     ];
     for (name, bends) in shipped {
         let line = stdout

@@ -23,6 +23,15 @@
 //! remaining capacity below nominal. [`SensorBendPanel`] keeps both values while the
 //! sensor is stock.
 //!
+//! The "Damaged array" block, with its own switch, the array intact or damaged, writes
+//! the defects into the same section: blocked, leaking and trapping vertical registers
+//! (dead, hot and trap columns) and clusters of dead and hot photosites, each a density
+//! per megapixel of the native sensor on a logarithmic knob, and the traps' capacity in
+//! electrons, dimmed at the core's 500 until moved. A readout counts the defects the
+//! densities place on this unit's native sensor, hashed from its `unit_seed`. The two
+//! switches share the section, each writing only its own fields, and the panel keeps
+//! the defects while the array is intact.
+//!
 //! Last, the "Light leak" block sets the preset's `[bend.leak]` section with its own
 //! power switch, the body sealed or open: light entering behind the lens from one edge
 //! of the sensor, past the aperture, the shutter and the IR-cut filter. The edge is a
@@ -36,6 +45,7 @@
 
 use eframe::egui::Ui;
 use vcb_core::preset::{Edge, LeakBend, Mode, SensorBend, SensorOverride};
+use vcb_core::sensor::{ColumnKind, SiteKind};
 use vcb_core::{Camera, Preset, Timing, math};
 
 use crate::panels::{self, Edit, Knob, Scale};
@@ -52,6 +62,98 @@ pub const BIAS_SPAN_V: f64 = 4.0;
 
 /// The temperature of a fresh sensor bend: a heat gun on the sensor, in degrees Celsius.
 pub const DEFAULT_TEMPERATURE_C: f64 = 70.0;
+
+/// The defect density knobs: none, then 0.1 to 100 per megapixel of the native sensor, logarithmic.
+///
+/// The core's range; on the A520's 3.9 MP a density of 1 places about four defects of
+/// its kind, and 100 every sixth column.
+pub const DENSITY: Knob = Knob::log(0.0..=100.0, 0.1, " per MP").zero_reads("none");
+
+/// The trap capacity knob: 10 to 150 000 electrons, logarithmic.
+///
+/// From a trap that only a deep shadow feels to the core's limit, eight of the A520's
+/// full wells.
+pub const TRAP_CAPACITY: Knob = Knob::log(10.0..=150_000.0, 10.0, " e");
+
+/// A trap's capacity while the preset leaves it out, in electrons: the core's default.
+///
+/// 4 % of reference white's charge at the nominal exposure on the A520.
+pub const DEFAULT_TRAP_CAPACITY_E: f64 = 500.0;
+
+/// The densities of a fresh damaged array, per megapixel of the native sensor.
+///
+/// A few of each kind: on the A520's 3.9 MP, on average four dead and two hot columns,
+/// four traps and eight clusters of each kind, enough to find on a daylight frame.
+const FRESH_DAMAGE: SensorBend = SensorBend {
+    temperature_c: None,
+    substrate_v: None,
+    dead_columns_per_mpix: 1.0,
+    hot_columns_per_mpix: 0.5,
+    trap_columns_per_mpix: 1.0,
+    trap_capacity_e: None,
+    dead_clusters_per_mpix: 2.0,
+    hot_clusters_per_mpix: 2.0,
+};
+
+/// The rows of the defect densities: label, field and tooltip.
+const DEFECTS: [(&str, Density, &str); 5] = [
+    (
+        "Dead columns",
+        Density::DeadColumns,
+        "Vertical registers blocked or shorted to the substrate, by static or a fall, per megapixel of the native sensor: no charge from beyond the defect reaches the readout, so the column is dark from the defect to the edge away from the register, whatever the light; sensor columns run across a portrait frame",
+    ),
+    (
+        "Hot columns",
+        Density::HotColumns,
+        "Leaking sites in the vertical registers, per megapixel of the native sensor: each adds a dark charge to every packet that crosses it, so the column is bright from the defect to the far edge, and brighter with the heat",
+    ),
+    (
+        "Trap columns",
+        Density::TrapColumns,
+        "Charge traps in the vertical registers, per megapixel of the native sensor: each takes up to its capacity from every packet and gives it back slowly, so beyond it the column darkens where the charge is low and trails behind bright runs; bright ground hides it",
+    ),
+    (
+        "Dead clusters",
+        Density::DeadClusters,
+        "Clusters of a few adjacent photosites that collect nothing, per megapixel of the native sensor: dark specks, coloured by the demosaic",
+    ),
+    (
+        "Hot clusters",
+        Density::HotClusters,
+        "Clusters of a few adjacent photosites with a strong dark current, per megapixel of the native sensor: grey to white specks that grow with the exposure and the heat and bloom past the well",
+    ),
+];
+
+/// The tooltip of the trap capacity.
+const TRAP_CAPACITY_HOVER: &str = "Electrons a trap takes from each packet, the unit's traps spread from half to twice it: a packet below it loses most of its charge there, one far above it hardly shows; the core's 500 e, 4 % of reference white, shown dimmed";
+
+/// A defect density of `[bend.sensor]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Density {
+    /// `dead_columns_per_mpix`.
+    DeadColumns,
+    /// `hot_columns_per_mpix`.
+    HotColumns,
+    /// `trap_columns_per_mpix`.
+    TrapColumns,
+    /// `dead_clusters_per_mpix`.
+    DeadClusters,
+    /// `hot_clusters_per_mpix`.
+    HotClusters,
+}
+
+impl Density {
+    /// The section's field of the density.
+    fn slot(self, bend: &mut SensorBend) -> &mut f64 {
+        match self {
+            Self::DeadColumns => &mut bend.dead_columns_per_mpix,
+            Self::HotColumns => &mut bend.hot_columns_per_mpix,
+            Self::TrapColumns => &mut bend.trap_columns_per_mpix,
+            Self::DeadClusters => &mut bend.dead_clusters_per_mpix,
+            Self::HotClusters => &mut bend.hot_clusters_per_mpix,
+        }
+    }
+}
 
 /// The leak's radiance knob: a hundredth to ten times reference white, logarithmic.
 pub const RADIANCE: Knob = Knob::log(0.01..=10.0, 0.01, " × white");
@@ -220,24 +322,28 @@ pub fn show(ui: &mut Ui, preset: &mut Preset, camera: &Camera) -> Edit {
     edit
 }
 
-/// The sensor bend's switch and values.
+/// The sensor bend's two switches and values: the heat and bias, and the damaged array.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SensorBendPanel {
-    /// Whether the sensor is bent: the section is written.
+    /// Whether the sensor is bent: its temperature and substrate bias are written.
     pub enabled: bool,
-    /// The values, kept while the sensor is stock; `None` is the camera's own.
+    /// Whether the array is damaged: the defect densities and the trap capacity are written.
+    pub damaged: bool,
+    /// The values, the heat's kept while the sensor is stock and the defects' while the
+    /// array is intact; `None` is the camera's own.
     pub bend: SensorBend,
 }
 
 impl Default for SensorBendPanel {
-    /// A heat gun at 70 °C on the sensor, the bias at the camera's, stock.
+    /// A heat gun at 70 °C on the sensor, the bias at the camera's, a few defects, stock and intact.
     fn default() -> Self {
         Self {
             enabled: false,
+            damaged: false,
             bend: SensorBend {
                 temperature_c: Some(DEFAULT_TEMPERATURE_C),
                 substrate_v: None,
-                ..SensorBend::default()
+                ..FRESH_DAMAGE
             },
         }
     }
@@ -252,21 +358,54 @@ impl SensorBendPanel {
         panel
     }
 
-    /// Sets the panel from `preset`; without a sensor bend only the switch moves.
+    /// Sets the panel from `preset`; without a sensor bend only the switches move.
+    ///
+    /// The array is damaged where the section sets a defect density or the trap
+    /// capacity; the sensor is bent where it sets a temperature or a bias, or where it
+    /// sets nothing at all. Each block's values are kept while its switch is off.
     pub fn load(&mut self, preset: &Preset) {
-        match preset.bend.sensor {
-            Some(bend) => {
-                self.enabled = true;
-                self.bend = bend;
-            }
-            None => self.enabled = false,
+        let Some(bend) = preset.bend.sensor else {
+            self.enabled = false;
+            self.damaged = false;
+            return;
+        };
+        self.damaged = is_damaged(&bend);
+        self.enabled = bend.temperature_c.is_some() || bend.substrate_v.is_some() || !self.damaged;
+        if self.damaged {
+            self.bend = SensorBend {
+                temperature_c: self.bend.temperature_c,
+                substrate_v: self.bend.substrate_v,
+                ..bend
+            };
+        }
+        if self.enabled {
+            self.bend.temperature_c = bend.temperature_c;
+            self.bend.substrate_v = bend.substrate_v;
         }
     }
 
-    /// The preset's `[bend.sensor]` section; `None` while the sensor is stock.
+    /// The preset's `[bend.sensor]` section; `None` while the sensor is stock and the array intact.
+    ///
+    /// A stock sensor writes the camera's temperature and bias, an intact array no defect.
     #[must_use]
     pub fn bend(&self) -> Option<SensorBend> {
-        self.enabled.then_some(self.bend)
+        if !self.enabled && !self.damaged {
+            return None;
+        }
+        let mut bend = if self.damaged {
+            self.bend
+        } else {
+            SensorBend {
+                temperature_c: self.bend.temperature_c,
+                substrate_v: self.bend.substrate_v,
+                ..SensorBend::default()
+            }
+        };
+        if !self.enabled {
+            bend.temperature_c = None;
+            bend.substrate_v = None;
+        }
+        Some(bend)
     }
 
     /// Writes the panel into `preset`.
@@ -320,8 +459,123 @@ impl SensorBendPanel {
             });
             panels::hint(ui, &bend_readout(camera, bend));
         });
+        edit |= self.show_damage(ui, camera);
         edit
     }
+
+    /// Draws the damaged array's block: its switch, the densities, the trap capacity and the count.
+    fn show_damage(&mut self, ui: &mut Ui, camera: &Camera) -> Edit {
+        let mut edit = Edit::default();
+        edit.record(&panels::block_header(
+            ui,
+            "Damaged array",
+            &mut self.damaged,
+            "Array",
+            ["intact", "damaged"],
+        ));
+        ui.scope(|ui| {
+            if !self.damaged {
+                ui.multiply_opacity(panels::OFF_OPACITY);
+            }
+            let bend = &mut self.bend;
+            panels::grid(ui, "sensor-damage", |ui| {
+                for (label, density, hover) in DEFECTS {
+                    panels::knob_row(ui, &mut edit, label, hover, density.slot(bend), &DENSITY);
+                    if density == Density::TrapColumns {
+                        panels::override_row(
+                            ui,
+                            &mut edit,
+                            "Trap capacity",
+                            TRAP_CAPACITY_HOVER,
+                            &mut bend.trap_capacity_e,
+                            DEFAULT_TRAP_CAPACITY_E,
+                            &TRAP_CAPACITY,
+                        );
+                    }
+                }
+            });
+            panels::hint(ui, &damage_readout(camera, bend));
+        });
+        edit
+    }
+}
+
+/// Whether `bend` damages the array: a defect density above zero or a trap capacity set.
+#[must_use]
+pub fn is_damaged(bend: &SensorBend) -> bool {
+    bend.has_defects() || bend.trap_capacity_e.is_some()
+}
+
+/// The defects `bend`'s densities place on the camera's native sensor, counted by kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DefectCount {
+    /// Blocked vertical registers.
+    pub dead_columns: usize,
+    /// Leaking register sites.
+    pub hot_columns: usize,
+    /// Charge traps.
+    pub trap_columns: usize,
+    /// Photosites of the dead clusters.
+    pub dead_sites: usize,
+    /// Photosites of the hot clusters.
+    pub hot_sites: usize,
+}
+
+/// Counts the defects of `bend` on the camera's native still sensor, as the simulator places them.
+///
+/// The sites, kinds and strengths are hashed from the camera's `unit_seed`, so the
+/// count is this unit's. `None` if the camera does not accept the section.
+#[must_use]
+pub fn defect_count(camera: &Camera, bend: &SensorBend) -> Option<DefectCount> {
+    let mut preset = Preset::new(camera.info.name.clone());
+    preset.bend.sensor = Some(SensorBend {
+        temperature_c: None,
+        substrate_v: None,
+        ..*bend
+    });
+    let sensor = &camera.sensor;
+    let timing = Timing::derive(camera, &preset, sensor.native_width, sensor.native_height).ok()?;
+    let params = vcb_core::sensor::Params::resolve(camera, &preset, &timing).ok()?;
+    let mut count = DefectCount::default();
+    let Some(defects) = params.defects else {
+        return Some(count);
+    };
+    for column in defects.columns() {
+        match column.kind {
+            ColumnKind::Blocked => count.dead_columns += 1,
+            ColumnKind::Leaking { .. } => count.hot_columns += 1,
+            ColumnKind::Trap { .. } => count.trap_columns += 1,
+        }
+    }
+    for site in defects.sites() {
+        match site.kind {
+            SiteKind::Dead => count.dead_sites += 1,
+            SiteKind::Hot { .. } => count.hot_sites += 1,
+        }
+    }
+    Some(count)
+}
+
+/// The readout under the damaged array's knobs: the defects on this unit's native sensor.
+#[must_use]
+pub fn damage_readout(camera: &Camera, bend: &SensorBend) -> String {
+    let sensor = &camera.sensor;
+    let Some(count) = defect_count(camera, bend) else {
+        return String::new();
+    };
+    if count == DefectCount::default() {
+        return "No defect on this unit's sensor.".to_owned();
+    }
+    format!(
+        "On this unit's {} × {} sensor: {} dead, {} hot and {} trap columns; {} dead and {} hot photosites in clusters.",
+        sensor.native_width,
+        sensor.native_height,
+        count.dead_columns,
+        count.hot_columns,
+        count.trap_columns,
+        count.dead_sites,
+        count.hot_sites,
+    )
 }
 
 /// The dark current at `bend`'s temperature as a multiple of the camera's at its reference.

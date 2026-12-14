@@ -51,8 +51,9 @@ fn optics_panel() -> OpticsPanel {
             nir_weights: [0.5, 0.3, 0.2],
             foliage_nir: 3.5,
             nir_scale: 1.4,
-            ..OpticsBend::default()
+            ..OpticsPanel::default().bend
         },
+        ..OpticsPanel::default()
     }
 }
 
@@ -107,7 +108,14 @@ fn memory_panel() -> MemoryPanel {
 fn each_panel_round_trips_a_full_section_through_toml() {
     let panel = optics_panel();
     let preset = written(|preset| panel.apply(preset));
-    assert_eq!(preset.bend.optics, Some(panel.bend));
+    assert_eq!(
+        preset.bend.optics,
+        Some(OpticsBend {
+            lateral_ca_frac: None,
+            ..panel.bend
+        }),
+        "the filter alone writes the camera's lens"
+    );
     assert_eq!(OpticsPanel::from_preset(&preset), panel);
 
     let panel = reclock_panel();

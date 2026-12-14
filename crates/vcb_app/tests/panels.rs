@@ -21,6 +21,7 @@ use vcb_app::panels::strip::Stage;
 use vcb_app::panels::{PanelId, Panels, Scale, sensor};
 use vcb_app::presets;
 use vcb_core::afe::{GainMod, Inject, Wave};
+use vcb_core::codec::Quality;
 use vcb_core::isp::{AeMode, WbMode};
 use vcb_core::preset::{
     ClockBend, Edge, FaultKind, IspOverride, LeakBend, MemoryBend, Mode, OpticsBend, RailBend,
@@ -85,6 +86,24 @@ fn stage19(panels: &mut Panels) {
     };
 }
 
+/// A heated, biased and damaged sensor.
+fn bent_sensor() -> SensorBendPanel {
+    SensorBendPanel {
+        enabled: true,
+        damaged: true,
+        bend: SensorBend {
+            temperature_c: Some(48.0),
+            substrate_v: Some(11.2),
+            dead_columns_per_mpix: 0.8,
+            hot_columns_per_mpix: 0.3,
+            trap_columns_per_mpix: 2.5,
+            trap_capacity_e: Some(1500.0),
+            dead_clusters_per_mpix: 1.5,
+            hot_clusters_per_mpix: 6.0,
+        },
+    }
+}
+
 /// A preset that uses every panel.
 fn everything() -> (Preset, Panels) {
     let mut preset = presets::load_preset(&root().join("presets/a520-div.toml")).expect("shipped");
@@ -122,12 +141,14 @@ fn everything() -> (Preset, Panels) {
     };
     panels.optics = OpticsPanel {
         enabled: true,
+        lens: true,
         bend: OpticsBend {
             ir_cut_pulled_frac: 0.6,
             nir_weights: [0.5, 0.4, 0.1],
             foliage_nir: 3.0,
             nir_scale: 1.2,
-            ..OpticsBend::default()
+            lateral_ca_frac: Some([0.005, -0.002]),
+            decentre_frac: [-0.25, 0.4],
         },
     };
     panels.reclock = ReclockPanel {
@@ -157,14 +178,7 @@ fn everything() -> (Preset, Panels) {
             ..RailBend::default()
         },
     };
-    panels.sensor = SensorBendPanel {
-        enabled: true,
-        bend: SensorBend {
-            temperature_c: Some(48.0),
-            substrate_v: Some(11.2),
-            ..SensorBend::default()
-        },
-    };
+    panels.sensor = bent_sensor();
     panels.reset = ResetPanel {
         enabled: true,
         bend: ResetBend {
@@ -178,6 +192,8 @@ fn everything() -> (Preset, Panels) {
     isp::set(&mut preset.isp, Field::SharpenRadius, 0.001);
     isp::set_wb(&mut preset.isp, Some(WbMode::Servo));
     isp::set_ae(&mut preset.isp, Some(AeMode::Scene));
+    isp::set_phase(&mut preset.isp, Some([1, 0]));
+    preset.readout.jpeg = Some(Quality::Fine);
     sensor::set_exposure(&mut preset.sensor, Some(0.004));
     (preset, panels)
 }
@@ -262,10 +278,12 @@ fn a_switched_off_bend_leaves_the_preset_but_keeps_its_values() {
     panels.clocks.enabled = false;
     panels.afe.enabled = false;
     panels.optics.enabled = false;
+    panels.optics.lens = false;
     panels.reclock.enabled = false;
     panels.memory.enabled = false;
     panels.rail.enabled = false;
     panels.sensor.enabled = false;
+    panels.sensor.damaged = false;
     panels.reset.enabled = false;
     panels.leak.enabled = false;
     panels.serial.enabled = false;
@@ -302,10 +320,12 @@ fn a_switched_off_bend_leaves_the_preset_but_keeps_its_values() {
     reloaded.clocks.enabled = true;
     reloaded.afe.enabled = true;
     reloaded.optics.enabled = true;
+    reloaded.optics.lens = true;
     reloaded.reclock.enabled = true;
     reloaded.memory.enabled = true;
     reloaded.rail.enabled = true;
     reloaded.sensor.enabled = true;
+    reloaded.sensor.damaged = true;
     reloaded.reset.enabled = true;
     reloaded.leak.enabled = true;
     reloaded.serial.enabled = true;
@@ -680,7 +700,8 @@ fn the_strip_follows_the_signal_and_marks_the_bends() {
             Stage::Bus,
             Stage::Clock,
             Stage::Processor,
-            Stage::Memory
+            Stage::Memory,
+            Stage::Jpeg
         ]
     );
 

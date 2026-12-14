@@ -5,6 +5,13 @@
 //! it again, and removing the last one removes the section. Values the panel does not
 //! show, such as a colour-matrix override written by hand, are kept as they are.
 //!
+//! The first row is the mosaic phase, `cfa_phase`: the layout the processor assumes
+//! for the sensor's colour filters, one of the four Bayer phases, named as the
+//! processor reads them, the sensor's own dimmed. One column or one row off develops
+//! the greens as red and blue, a maze under a magenta cast; both swap red and blue.
+//! The JPEG encoder's section at the end shows the quality in effect, the preset's
+//! `[readout] jpeg` set in the readout panel or the camera's for the readout mode.
+//!
 //! Units: white-balance gains and tone contrast are factors (×), the toe and the
 //! auto-exposure target are percent of reference white, the shoulder percent of the
 //! output range, and blur radii (noise reduction and sharpening) pixels of the full
@@ -15,6 +22,7 @@ use eframe::egui::Ui;
 use vcb_core::codec::{ChromaUp, Quality, Subsampling};
 use vcb_core::isp::{AeMode, WbMode};
 use vcb_core::preset::{IspOverride, Mode};
+use vcb_core::sensor::Cfa;
 use vcb_core::{Camera, Preset};
 
 use crate::panels::{self, Edit, Knob, PanelId, Scale};
@@ -186,12 +194,60 @@ pub fn set_ae(isp: &mut Option<IspOverride>, mode: Option<AeMode>) {
     }
 }
 
+/// Sets or, with `None`, resets the processor's mosaic phase `[dx, dy]`.
+pub fn set_phase(isp: &mut Option<IspOverride>, phase: Option<[u8; 2]>) {
+    if phase.is_some() {
+        isp.get_or_insert_with(IspOverride::default).cfa_phase = phase;
+    } else if let Some(section) = isp.as_mut() {
+        section.cfa_phase = None;
+        tidy(isp);
+    }
+}
+
+/// The four mosaic phases `[dx, dy]` in panel order: in step, a column, a row, both.
+pub const PHASES: [[u8; 2]; 4] = [[0, 0], [1, 0], [0, 1], [1, 1]];
+
+/// The layout the processor assumes for `camera`'s sensor at the mosaic phase `phase`.
+#[must_use]
+pub fn believed_cfa(camera: &Camera, phase: [u8; 2]) -> Cfa {
+    camera
+        .sensor
+        .cfa
+        .shifted(u32::from(phase[0]), u32::from(phase[1]))
+}
+
+/// What the processor makes of `camera`'s mosaic at the phase `phase`, for the hint under it.
+#[must_use]
+pub fn phase_readout(camera: &Camera, phase: [u8; 2]) -> String {
+    let sensor = camera.sensor.cfa;
+    let believed = believed_cfa(camera, phase);
+    match phase {
+        [0, 0] => format!("The processor reads the {sensor} mosaic in step."),
+        [1, 1] => format!(
+            "The processor reads the {sensor} sensor as {believed}, a column and a row off: red and blue swap, each under the other's gain, so neutrals turn warm."
+        ),
+        [dx, _] => format!(
+            "The processor reads the {sensor} sensor as {believed}, a {} off: the greens develop as red and blue, a maze along every edge under a magenta cast; grey world takes the cast back.",
+            if dx == 1 { "column" } else { "row" }
+        ),
+    }
+}
+
+/// The tooltip of the mosaic phase.
+const PHASE_HOVER: &str = "The colour-filter layout the processor assumes, against the sensor's: a start-of-line or start-of-frame count off by one in its timing, or the wrong sensor table in the firmware; its white balance, demosaic and metering act on the wrong sites, while the sensor and the AFE keep the true mosaic; the sensor's own layout shown dimmed";
+
 /// Removes an `[isp]` section that overrides nothing.
 fn tidy(isp: &mut Option<IspOverride>) {
     if isp.as_ref() == Some(&IspOverride::default()) {
         *isp = None;
     }
 }
+
+/// The tooltip of the white-balance mode.
+const WB_HOVER: &str = "Daylight: the fixed daylight gains. Auto: grey world, each frame balanced to neutral. Servo: grey world that follows the scene with a lag";
+
+/// The tooltip of the auto-exposure mode.
+const AE_HOVER: &str = "Fixed: the exposure as set. Scene: metered on each frame. Servo: follows the scene's brightness with a lag, as the live view does";
 
 /// The white-balance choices.
 const WB_MODES: [(WbMode, &str); 3] = [
@@ -217,12 +273,15 @@ pub fn show(
 ) -> Edit {
     panels::header(ui, "Processor", None);
     let mode = preset.readout.mode;
+    let quality = preset.readout.jpeg;
     let mut rows = Rows {
         isp: &mut preset.isp,
         camera,
         width,
         edit: Edit::default(),
     };
+
+    mosaic(ui, &mut rows);
 
     panels::section(ui, "White balance");
     panels::grid(ui, "isp-wb", |ui| {
@@ -232,6 +291,7 @@ pub fn show(
             ui,
             &mut rows.edit,
             "Mode",
+            WB_HOVER,
             &mut wb,
             WbMode::Daylight,
             &WB_MODES,
@@ -269,6 +329,7 @@ pub fn show(
             ui,
             &mut rows.edit,
             "Mode",
+            AE_HOVER,
             &mut ae,
             camera.isp.ae_mode,
             &AE_MODES,
@@ -298,28 +359,78 @@ pub fn show(
     if scroll == Some(PanelId::Jpeg) {
         ui.scroll_to_cursor(Some(eframe::egui::Align::TOP));
     }
-    jpeg(ui, camera, mode);
+    jpeg(ui, camera, mode, quality);
     rows.edit
 }
 
-/// The JPEG encoder's settings for the readout mode, read-only.
-fn jpeg(ui: &mut Ui, camera: &Camera, mode: Mode) {
-    panels::section(ui, "JPEG encoder");
-    let quality = match mode {
+/// The mosaic phase's row and the hint naming what the processor makes of the sensor.
+fn mosaic(ui: &mut Ui, rows: &mut Rows<'_>) {
+    panels::section(ui, "Mosaic");
+    panels::grid(ui, "isp-mosaic", |ui| {
+        let mut phase = rows.isp.as_ref().and_then(|isp| isp.cfa_phase);
+        let before = phase;
+        let names = PHASES.map(|phase| believed_cfa(rows.camera, phase).to_string());
+        let options: Vec<([u8; 2], &str)> = PHASES
+            .iter()
+            .zip(&names)
+            .map(|(&phase, name)| (phase, name.as_str()))
+            .collect();
+        panels::override_choice(
+            ui,
+            &mut rows.edit,
+            "Mosaic phase",
+            PHASE_HOVER,
+            &mut phase,
+            [0, 0],
+            &options,
+        );
+        if phase != before {
+            set_phase(rows.isp, phase);
+        }
+    });
+    let phase = rows
+        .isp
+        .as_ref()
+        .and_then(|isp| isp.cfa_phase)
+        .unwrap_or([0, 0]);
+    panels::hint(ui, &phase_readout(rows.camera, phase));
+}
+
+/// The camera's own JPEG quality in `mode`: its still or its movie setting.
+#[must_use]
+pub fn camera_quality(camera: &Camera, mode: Mode) -> Quality {
+    match mode {
         Mode::Still => camera.still.jpeg,
         Mode::Movie => camera.movie.jpeg,
-    };
+    }
+}
+
+/// The name of a quality setting as the camera's menu shows it.
+#[must_use]
+pub fn quality_name(quality: Quality) -> &'static str {
+    match quality {
+        Quality::Superfine => "Superfine",
+        Quality::Fine => "Fine",
+        Quality::Normal => "Normal",
+    }
+}
+
+/// The JPEG encoder's settings, read-only: the quality in effect, `set` the preset's, and the chroma.
+fn jpeg(ui: &mut Ui, camera: &Camera, mode: Mode, set: Option<Quality>) {
+    panels::section(ui, "JPEG encoder");
     panels::grid(ui, "isp-jpeg", |ui| {
-        let quality = match quality {
-            Quality::Superfine => "Superfine",
-            Quality::Fine => "Fine",
-            Quality::Normal => "Normal",
+        let quality = match set {
+            Some(quality) => format!("{}, from the preset", quality_name(quality)),
+            None => format!(
+                "{}, the camera's",
+                quality_name(camera_quality(camera, mode))
+            ),
         };
         panels::value_row(
             ui,
             "Quality",
-            quality,
-            "The camera's quantisation tables for the readout mode's quality setting",
+            &quality,
+            "The camera's quantisation tables for the quality setting: the readout mode's, or the one the Readout panel picks",
         );
         let subsampling = match camera.jpeg.subsampling {
             Subsampling::S444 => "4:4:4",

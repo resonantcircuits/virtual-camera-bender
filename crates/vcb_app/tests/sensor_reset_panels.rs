@@ -46,8 +46,9 @@ fn sensor_panel() -> SensorBendPanel {
         bend: SensorBend {
             temperature_c: Some(55.0),
             substrate_v: Some(13.25),
-            ..SensorBend::default()
+            ..SensorBendPanel::default().bend
         },
+        ..SensorBendPanel::default()
     }
 }
 
@@ -72,7 +73,15 @@ fn close(a: f64, b: f64) -> bool {
 fn each_block_round_trips_a_full_section_through_toml() {
     let panel = sensor_panel();
     let preset = written(|preset| panel.apply(preset));
-    assert_eq!(preset.bend.sensor, Some(panel.bend));
+    assert_eq!(
+        preset.bend.sensor,
+        Some(SensorBend {
+            temperature_c: Some(55.0),
+            substrate_v: Some(13.25),
+            ..SensorBend::default()
+        }),
+        "the heat and bias alone write no defect"
+    );
     assert_eq!(SensorBendPanel::from_preset(&preset), panel);
 
     let camera_bias = SensorBendPanel {
@@ -92,7 +101,12 @@ fn each_block_round_trips_a_full_section_through_toml() {
 
     let untouched = SensorBendPanel {
         enabled: true,
-        bend: SensorBend::default(),
+        bend: SensorBend {
+            temperature_c: None,
+            substrate_v: None,
+            ..SensorBendPanel::default().bend
+        },
+        ..SensorBendPanel::default()
     };
     let preset = written(|preset| untouched.apply(preset));
     assert_eq!(

@@ -5,6 +5,57 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Stage 22d
+
+The models of stage 22b get their controls, three presets and the guide.
+
+#### Added
+
+- Optics panel: a *Lens* block with its own switch, the lens as the factory built it or
+  reassembled. *Red shift* and *Blue shift* (−2 to 2 % of the half diagonal at the
+  corner, linear, dimmed at the camera's `[lens] lateral_ca_frac` until moved) and
+  *Decentre x* and *Decentre y* (−100 to 100 % of the half width and height, linear);
+  a readout gives red's and blue's distance from green at the far corner in photosites
+  of the native sensor. The filter's switch and the lens's share `[bend.optics]`: a lens
+  reassembled with the filter seated writes `ir_cut_pulled_frac = 0`, so the lens
+  knobs never pull the filter, and a lens-only section loads with the filter seated.
+  A fresh lens has red 0.4 % out and blue 0.3 % in on a centred axis.
+- Sensor panel: a *Damaged array* block with its own switch, the array intact or
+  damaged: *Dead columns*, *Hot columns*, *Trap columns*, *Dead clusters* and *Hot
+  clusters* (none, then 0.1 to 100 per megapixel of the native sensor, logarithmic) and
+  *Trap capacity* (10 to 150,000 e, logarithmic, dimmed at the core's 500 until moved).
+  A readout counts the defects the densities place on this unit's native sensor. The
+  block shares `[bend.sensor]` with the sensor bend's heat and bias, each switch
+  writing only its own fields. A fresh array has 1 dead, 0.5 hot and 1 trap column per
+  megapixel and 2 clusters of each kind.
+- Readout panel: *JPEG quality*, superfine, fine or normal, dimmed at the readout mode's
+  own quality until picked (`[readout] jpeg`). The processor panel's JPEG encoder shows
+  the quality in effect, the preset's or the camera's.
+- Processor panel: *Mosaic phase*, a choice among the four Bayer layouts named as the
+  processor reads the sensor (RGGB, GRBG, GBRG, BGGR on the A520), dimmed at the
+  sensor's own (`[isp] cfa_phase`), with a hint saying what the processor makes of it.
+  The white balance and auto-exposure mode rows gain tooltips.
+- The strip lights the scene for a reassembled lens, the sensor for a damaged array,
+  the processor for a mosaic phase, and the JPEG for a picked quality, leading to the
+  Readout panel; a compressed buffer in the bent memory still comes first.
+- Presets `a520-zipper` (the processor one row off the mosaic under grey world: a
+  green-magenta maze), `a520-broken-panel` (dead, hot and trapping columns, dead and hot
+  clusters) and `a520-tourist` (Normal JPEG quality and a decentred lens with lateral
+  colour, the filter seated), with goldens and `docs/research/stage22-tuning-notes.md`.
+  35 presets in all.
+- Tests: `stage22_panels` in `vcb_app` (load, apply, reset, the inert states, the
+  lens-only and defects-only sections, byte-for-byte round trips of the new presets,
+  clicks on the new choices, the strip, the readouts, the trap capacity's default
+  against the core's, the running camera kept through every new knob).
+
+#### Changed
+
+- `panels::override_choice` takes a tooltip.
+- `ReadoutPanel::show` takes the camera, for its JPEG quality.
+- `README.md`, `docs/USER-GUIDE.md` (the new controls, `--jpeg`, three walkthroughs)
+  and `docs/research/legacy-presets-audit.md` (section 3, items 2 to 5 built).
+- No golden changes but the three new ones.
+
 ### Stage 22c
 
 The fix round: previews and thumbnails show the transfer loss and the CDS echo of the
