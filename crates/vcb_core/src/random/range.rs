@@ -176,6 +176,32 @@ pub enum Kind {
     Switch(Switch),
 }
 
+/// How the bender's hands move a field while a video records, under the preset's `[drift]`.
+///
+/// A knob wanders around the preset's value on a smooth track; a switch, a selector or
+/// a probe jumps to another setting when a jog lands on it; everything else holds still
+/// for the whole take. See [`drift`](crate::drift).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Motion {
+    /// A knob the hands turn: the value wanders around the preset's.
+    Wander,
+    /// A switch, a selector or a probe the hands move now and then: a jog picks another setting.
+    Jog,
+    /// A field no hand moves during a take, such as a property of the unit or a menu setting.
+    Fixed {
+        /// Why the field holds still, in a phrase.
+        reason: &'static str,
+    },
+}
+
+impl Motion {
+    /// Returns whether the field holds still during a take.
+    #[must_use]
+    pub fn is_fixed(self) -> bool {
+        matches!(self, Self::Fixed { .. })
+    }
+}
+
 /// The range of one preset field, addressed by its key in the preset file.
 ///
 /// The key is the field's path in the file, `bend.rail.load_ma` for `[bend.rail]
@@ -207,17 +233,31 @@ pub struct Range {
     section: Section,
     unit: &'static str,
     kind: Kind,
+    motion: Motion,
 }
 
 impl Range {
     /// Creates the range of the field `key` in `section`.
+    ///
+    /// A number wanders under drift and a setting or a switch jogs, until
+    /// [`hold`](Self::hold) fixes the field.
     pub(crate) fn new(key: &'static str, section: Section, unit: &'static str, kind: Kind) -> Self {
+        let motion = match kind {
+            Kind::Number(_) => Motion::Wander,
+            Kind::Choices(_) | Kind::Switch(_) => Motion::Jog,
+        };
         Self {
             key,
             section,
             unit,
             kind,
+            motion,
         }
+    }
+
+    /// Fixes the field during a take, for `reason`.
+    pub(crate) fn hold(&mut self, reason: &'static str) {
+        self.motion = Motion::Fixed { reason };
     }
 
     /// The field's path in the preset file, such as `bend.rail.load_ma`.
@@ -269,6 +309,17 @@ impl Range {
             Kind::Switch(switch) => Some(switch),
             _ => None,
         }
+    }
+
+    /// How the bender's hands move the field during a video under `[drift]`.
+    ///
+    /// Numbers wander and settings jog, except the fields that are no knob: a property
+    /// of the unit (its defects, the glass's colour error, a soldered component), how
+    /// the scene's near infrared is estimated, a setting of the processor's firmware,
+    /// or where a fault sits; [`Motion::Fixed`] gives the reason.
+    #[must_use]
+    pub fn motion(&self) -> Motion {
+        self.motion
     }
 }
 

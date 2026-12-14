@@ -49,5 +49,11 @@ name = "random"
 harness = false
 required-features = ["serde"]
 
+# The bender's hands during a video: `cargo bench -p vcb_core --bench drift`.
+[[bench]]
+name = "drift"
+harness = false
+required-features = ["serde"]
+
 [lints]
 workspace = true

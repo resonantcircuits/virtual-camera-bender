@@ -4,6 +4,7 @@ use std::fmt::{self, Display, Formatter};
 
 use crate::adc::{self, Codes};
 use crate::afe::{self, Analog};
+use crate::drift::Hands;
 use crate::isp::{self, Raw};
 use crate::preset::Resolution;
 use crate::readout::{self, Stream};
@@ -70,9 +71,12 @@ impl SimulatorBuilder {
         let params = Stages::resolve(&camera, &preset, &timing)?;
         let buffers = Buffers::new(&camera, &params, &timing);
         trace_timing("sim.build.done", &camera, &timing);
+        let hands = Hands::active(&camera, &preset);
         Ok(Simulator {
+            held: preset.clone(),
             camera,
             preset,
+            hands,
             scene_size,
             timing,
             params,
@@ -392,7 +396,12 @@ impl Display for Reconfigured {
 #[derive(Debug, Clone)]
 pub struct Simulator {
     camera: Camera,
+    /// The preset as set.
     preset: Preset,
+    /// The preset in effect: `preset`, or it as the hands of its `[drift]` hold it.
+    held: Preset,
+    /// The hands of the preset's `[drift]`, unless they move nothing.
+    hands: Option<Hands>,
     scene_size: (u32, u32),
     timing: Timing,
     params: Stages,
@@ -567,6 +576,9 @@ impl Simulator {
     /// rebuilt as `build` would, as after [`reset`](Self::reset). The returned
     /// [`Reconfigured`] says which of the two happened and which stages were reset.
     ///
+    /// The preset is applied as set, at time 0 of its `[drift]`; [`drift_to`](Self::drift_to)
+    /// moves its knobs from there.
+    ///
     /// # Errors
     ///
     /// Returns the errors of [`SimulatorBuilder::build`] other than a missing input
@@ -574,7 +586,50 @@ impl Simulator {
     /// another camera or a bus pin does not exist on the camera's ADC, and an input error
     /// if the scene size is too small for the readout.
     pub fn set_preset(&mut self, preset: Preset) -> Result<Reconfigured, Error> {
-        self.reconfigure(preset, self.scene_size)
+        let outcome = self.reconfigure(preset.clone(), self.scene_size)?;
+        self.hands = Hands::active(&self.camera, &preset);
+        self.preset = preset;
+        Ok(outcome)
+    }
+
+    /// Moves the knobs to where the preset's `[drift]` holds them `time_s` seconds into a video.
+    ///
+    /// The bender's hands on the running camera: the preset as [`Hands::at`] gives it
+    /// at `time_s` is applied through the same kept reconfiguration as
+    /// [`set_preset`](Self::set_preset), so the analog state carries on, and the next
+    /// [`frame`](Self::frame) renders it. A video calls this before each frame with the
+    /// frame's time, `index / fps`. The values depend on the time alone, so a scrub to a
+    /// frame, or a [`reset`](Self::reset) and a restart there, takes the knobs where
+    /// playing through takes them. [`preset`](Self::preset) still returns the preset as
+    /// set, and [`held`](Self::held) the preset in effect.
+    ///
+    /// Without a `[drift]`, or with one that moves nothing, nothing changes and the
+    /// result is a [`Reconfigured::Kept`] with nothing reset; so it is when the knobs
+    /// are where the last call left them, as at time 0, where they are the preset's.
+    /// A jog that rewires the bus bend reports the bend reset.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`set_preset`](Self::set_preset), which a preset that
+    /// built the simulator does not raise: the drifted preset stays within the
+    /// knobs' ranges and on the camera's pins.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `time_s` is not finite.
+    pub fn drift_to(&mut self, time_s: f64) -> Result<Reconfigured, Error> {
+        let unchanged = Reconfigured::Kept {
+            bus_reset: false,
+            servo_reset: false,
+        };
+        let Some(hands) = &mut self.hands else {
+            return Ok(unchanged);
+        };
+        let held = hands.at(time_s);
+        if held == self.held {
+            return Ok(unchanged);
+        }
+        self.reconfigure(held, self.scene_size)
     }
 
     /// Changes the size of the scenes to come, under the rules of [`set_preset`](Self::set_preset).
@@ -588,10 +643,12 @@ impl Simulator {
     /// Returns an input error if the size is too small for the readout; the simulator
     /// then keeps its previous size.
     pub fn set_scene_size(&mut self, width: u32, height: u32) -> Result<Reconfigured, Error> {
-        self.reconfigure(self.preset.clone(), (width, height))
+        self.reconfigure(self.held.clone(), (width, height))
     }
 
-    /// Applies a preset and scene size, keeping what the geometry allows.
+    /// Puts `held` into effect at a scene size, keeping what the geometry allows.
+    ///
+    /// The preset as set and its hands stay; the callers that set a new preset replace them.
     fn reconfigure(
         &mut self,
         preset: Preset,
@@ -603,7 +660,7 @@ impl Simulator {
         let outcome = if same_geometry(&self.timing, &timing) {
             self.buffers.retime(&params);
             let bus_reset =
-                !bus::same_wiring(self.preset.bend.bus.as_ref(), preset.bend.bus.as_ref());
+                !bus::same_wiring(self.held.bend.bus.as_ref(), preset.bend.bus.as_ref());
             if bus_reset {
                 self.state.bus = bus::State::default();
             }
@@ -627,7 +684,7 @@ impl Simulator {
         };
         self.params = params;
         self.timing = timing;
-        self.preset = preset;
+        self.held = preset;
         self.scene_size = scene_size;
         Ok(outcome)
     }
@@ -638,10 +695,19 @@ impl Simulator {
         &self.camera
     }
 
-    /// Returns the preset in use.
+    /// Returns the preset as set by the builder or [`set_preset`](Self::set_preset).
     #[must_use]
     pub fn preset(&self) -> &Preset {
         &self.preset
+    }
+
+    /// Returns the preset in effect: the preset as set, its knobs where the last
+    /// [`drift_to`](Self::drift_to) moved them.
+    ///
+    /// The preset itself without a `[drift]` and before the first `drift_to`.
+    #[must_use]
+    pub fn held(&self) -> &Preset {
+        &self.held
     }
 
     /// Returns the width and height of the scenes the timing was derived for.

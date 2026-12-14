@@ -2,7 +2,9 @@
 //!
 //! - `vcb render <input> <output> --preset <file>` renders one image through a preset.
 //! - `vcb render-video <input> <output> --preset <file>` renders a video through one
-//!   stateful simulator, so analog state carries from frame to frame.
+//!   stateful simulator, so analog state carries from frame to frame, and the preset's
+//!   `[drift]` moves its knobs from frame to frame; `render` takes a still, the preset
+//!   itself.
 //! - `vcb sheet <output> --input <image> --preset <file>...` renders an image through
 //!   several presets and tiles the results, with optional reference images, into one
 //!   contact sheet.
@@ -37,7 +39,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 use vcb_core::codec::Quality;
-use vcb_core::preset::{Mode, Readout, Resolution};
+use vcb_core::preset::{Drift, Mode, Readout, Resolution};
 use vcb_core::{Camera, Preset, Simulator, Timing};
 use vcb_io::Format;
 
@@ -223,6 +225,15 @@ fn render(args: &RenderArgs) -> Result<()> {
         .input_size(scene.width(), scene.height())
         .build()
         .context("cannot build the simulator")?;
+    if simulator
+        .preset()
+        .drift
+        .is_some_and(|drift| !drift.is_inert())
+    {
+        eprintln!(
+            "note: a still is the preset itself; its [drift] moves the knobs in render-video"
+        );
+    }
     let mode = simulator.timing().mode;
     let frame = simulator.frame(&scene, args.frame);
     vcb_io::write_frame(&args.output, frame, format)?;
@@ -267,6 +278,9 @@ fn inspect(args: &InspectArgs) -> Result<()> {
     }
     println!("input         {width} x {height} px");
     println!("{timing}");
+    if let Some(drift) = &preset.drift {
+        println!("drift         {}", drift_summary(drift));
+    }
     if let Some(inject) = preset.bend.afe.as_ref().and_then(|afe| afe.inject.as_ref()) {
         println!(
             "injection     {:?} at {} Hz: {:.3} lines, {:.1} pixel periods per cycle",
@@ -320,6 +334,34 @@ fn list_presets(args: &PresetsArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Says in words how the hands of a `[drift]` section move the knobs during a video.
+fn drift_summary(drift: &Drift) -> String {
+    if drift.is_inert() {
+        return "the knobs hold still".to_owned();
+    }
+    let wander = if drift.wander_frac > 0.0 {
+        format!(
+            "the knobs wander {} % of their span, a new heading every {} s",
+            short(drift.wander_frac * 100.0),
+            short(1.0 / drift.speed_hz)
+        )
+    } else {
+        "the knobs hold still".to_owned()
+    };
+    let jogs = if drift.jog_hz > 0.0 {
+        format!("a jog every {} s on average", short(1.0 / drift.jog_hz))
+    } else {
+        "no jogs".to_owned()
+    };
+    format!("{wander}; {jogs}")
+}
+
+/// Writes `value` with at most two decimals, without trailing zeros.
+fn short(value: f64) -> String {
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 /// Chooses the image format of an output path from its extension.

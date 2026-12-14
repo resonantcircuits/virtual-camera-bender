@@ -1029,3 +1029,83 @@ fn roll_explains_unknown_families_bands_and_missing_parts() {
         "a refused roll writes nothing"
     );
 }
+
+/// Every frame of a video, decoded.
+fn decoded(path: &Path) -> Vec<vcb_core::Scene> {
+    let mut reader =
+        vcb_io::video::VideoReader::open(path, vcb_io::video::ReadOptions::default()).unwrap();
+    let mut frames = Vec::new();
+    while let Some(frame) = reader.next_frame().unwrap() {
+        frames.push(frame);
+    }
+    frames
+}
+
+/// A copy of a shipped preset with `drift` appended, written to the scratch directory.
+fn drifting(preset: &str, name: &str, drift: &str) -> PathBuf {
+    let path = scratch(name);
+    let text = format!(
+        "{}\n[drift]\n{drift}\n",
+        read_text(&format!("presets/{preset}.toml"))
+    );
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+#[test]
+fn render_video_moves_the_knobs_of_a_drifting_preset() {
+    let Some(clip) = clip() else { return };
+    let render = |preset: &Path, name: &str| {
+        let output = scratch(name);
+        let _ = std::fs::remove_file(&output);
+        let run = vcb(&[
+            "render-video",
+            path_arg(clip),
+            path_arg(&output),
+            "--preset",
+            path_arg(preset),
+            "--long-edge",
+            "160",
+            "--duration",
+            "1",
+        ]);
+        assert!(run.status.success(), "stderr: {}", text(&run.stderr));
+        (decoded(&output), text(&run.stderr))
+    };
+    let plain = render(
+        &root().join("presets/a520-brownout.toml"),
+        "clip-brownout.mp4",
+    );
+    let inert = drifting(
+        "a520-brownout",
+        "brownout-inert.toml",
+        "wander_frac = 0.0\njog_hz = 0.0",
+    );
+    let still = render(&inert, "clip-brownout-inert.mp4");
+    assert_eq!(still.0, plain.0, "hands that move nothing change no frame");
+    assert!(!still.1.contains("note: the knobs"), "{}", still.1);
+    let moving = drifting(
+        "a520-brownout",
+        "brownout-drift.toml",
+        "wander_frac = 0.6\nspeed_hz = 4.0",
+    );
+    let drifted = render(&moving, "clip-brownout-drift.mp4");
+    assert!(
+        drifted
+            .1
+            .contains("note: the knobs wander 60 % of their span"),
+        "{}",
+        drifted.1
+    );
+    assert_eq!(drifted.0.len(), plain.0.len());
+    assert_ne!(drifted.0.last(), plain.0.last(), "the hands move the rail");
+
+    let inspect = vcb(&["inspect", "--preset", path_arg(&moving)]);
+    assert!(
+        text(&inspect.stdout).contains(
+            "drift         the knobs wander 60 % of their span, a new heading every 0.25 s; no jogs"
+        ),
+        "{}",
+        text(&inspect.stdout)
+    );
+}

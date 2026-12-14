@@ -5,6 +5,47 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Stage 23e
+
+Drift: the bender's hands on the knobs during a video.
+
+#### Added
+
+- `[drift]` in the preset (`preset::Drift`): `wander_frac` (0 to 1, default 0.1), how
+  far each knob wanders either way as a fraction of its working span; `speed_hz`
+  (above 0, at most 10, default 0.5), how often the hands take a new heading; `jog_hz`
+  (0 to 10, default 0), the mean rate of jogs. Validated, written only when set, inert
+  at `wander_frac = 0` and `jog_hz = 0`.
+- `vcb_core::drift`: `Hands::new(camera, preset)` and `Hands::at(time_s)`, the preset
+  as the hands hold it at a time into the take, and `drift::drifted`. Every knob the
+  preset sets wanders around its value on a smooth (C1), zero-mean, band-limited track of
+  its own, a Catmull-Rom spline through hashed points `1 / speed_hz` apart, on the knob's
+  own scale over its working span (clean end to destroyed end) and within its bounds;
+  jogs, a Poisson process of rate `jog_hz`, each move one switch, selector or probe to
+  another setting on the camera's own pins. Values depend on the time alone (the same
+  at any frame rate, after a scrub or a restart) and are the preset's at time 0, so
+  frame 0 of a video is the still. A section the preset does not set, a field left to
+  the camera and a knob at zero never move.
+- `Simulator::drift_to(time_s)` applies the drifted preset through the kept
+  reconfiguration before a frame, doing nothing for inert hands or unmoved knobs;
+  `Simulator::held()` returns the preset in effect while `preset()` stays the one set.
+- `random::Motion` and `Range::motion()`: each range says whether its field wanders,
+  jogs or holds still during a take, with the reason for the fields held still (the
+  unit's defects, soldered parts, the glass, the scene's NIR estimate, the leak's edge
+  and light, `reaches_jpeg`, the exposure, the processor's settings).
+  `random::DriftRanges` and `Ranges::drift()` give the `[drift]` fields' ranges; the
+  roller does not roll drift yet.
+- `vcb render-video` moves the knobs before every frame at `index / fps` of the output
+  and says so on stderr; `vcb inspect` prints what a preset's hands do; `vcb render`
+  notes that a still ignores `[drift]`.
+- Tests (`crates/vcb_core/tests/drift.rs`, `vcb_cli`'s `cli.rs`): the section's reading
+  and validation, inert hands byte-identical over a video and frame 0 the still's,
+  every knob of a full preset moving and every other field still, nothing patched in,
+  range containment with the preset resolving, smoothness at 30 fps, zero mean and
+  independence, determinism, frame-rate independence, scrub and restart equality, one
+  setting a jog on valid pins, pinned bytes. A bench, `cargo bench -p vcb_core --bench
+  drift`.
+
 ### Stage 23b
 
 The roller on the command line.

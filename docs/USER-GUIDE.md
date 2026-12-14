@@ -431,6 +431,39 @@ A roll never overwrites a different preset: if the output folder already holds a
 file of the same name, the new one takes a suffix (`-2`). `vcb presets --dir rolls` lists
 the results and `vcb sheet` renders them side by side.
 
+## The bender's hands in a video
+
+A preset may keep the bender's hands on the knobs while a video records. Add a `[drift]`
+section to the preset file:
+
+```toml
+[drift]
+wander_frac = 0.1      # each knob wanders a tenth of its working span either way
+speed_hz = 0.5         # the hands take a new heading every two seconds
+jog_hz = 0.05          # a switch flipped or a probe moved every 20 s on average
+```
+
+`vcb render-video` then moves every knob the preset sets around its value, each on a
+smooth track of its own, and now and then a jog flips one switch: a source pin's DIP
+switch, the target, the gate function, the pot's node, the common bus, an oscillator's
+waveform, or a memory fault's probe to another pin or rail. `wander_frac` (0 to 1,
+default 0.1) is how far a knob wanders either way, as a fraction of the span from where
+its look starts to where it buries the scene, on the knob's own scale; `speed_hz`
+(above 0, at most 10, default 0.5) how often the hands change direction; `jog_hz` (0 to 10,
+default 0, no jogs) how often a jog lands on average. A jog changes the circuit at once,
+so keep it rare: at one a second a divider becomes another bend within a second.
+
+Only what the preset sets moves, and only what a hand could move during a take: a
+section the preset does not set, a knob at zero and a value left to the camera stay put,
+and so do the parts of the unit (the sensor's defects, a soldered capacitor, the lens's
+colour error), where the body is open, the processor's settings and the exposure. The
+take starts at the preset: frame 0 of the video is the still `vcb render` writes, which
+ignores `[drift]`. The hands follow the video's clock from the first frame rendered (after `--start`, if
+given), so the same preset moves the same way at any frame rate. `vcb inspect` says
+what a preset's hands do. Some bends change their look at once when a knob crosses a
+threshold, the reclock's shear and the rail's lockout among them; the hands cross those
+as a real hand would.
+
 ## Shortcuts
 
 | Key | Action |
