@@ -37,6 +37,30 @@
 //! interpolation rule for the A520 are undocumented, so hot photosites pass through
 //! to the demosaic, where they become small coloured crosses.
 //!
+//! # The mosaic phase
+//!
+//! The processor knows the mosaic only from its firmware and its line and frame
+//! counts. A preset's `[isp] cfa_phase = [dx, dy]` shifts its idea of the mosaic
+//! against the sensor's `[sensor] cfa`: it takes the site at `(x, y)` for the colour
+//! the sensor has at `(x + dx, y + dy)` ([`Params::cfa`]). Every step that reads a
+//! site's colour takes it from there: the white balance's gains, the demosaic, grey
+//! world and the servos' channel means. The black clamp, which subtracts one level per
+//! line measured on the optical black, the normalisation and the saturation clip treat
+//! every site alike and do not see it, nor do the sensor and the AFE, whose pixel
+//! gains keep the true mosaic. With `[1, 0]` or `[0, 1]` the greens are developed as
+//! red and blue and the reds and blues as green: under the daylight gains a grey scene
+//! turns magenta, and the green channel, interpolated from red and blue sites,
+//! alternates between them in a maze along every edge. `[1, 1]` swaps red and blue,
+//! with the gains of the wrong channel on each, so neutrals turn warm under daylight.
+//!
+//! The metering measures what the processor believes. Grey world and the white-balance
+//! servo equalise the means of the sites taken for red and blue with those taken for
+//! green, so they take the cast of `[1, 0]` back to grey and leave its maze, and
+//! return the neutrals of `[1, 1]` to grey with red and blue still swapped. The
+//! exposure servo weighs the same means through the colour matrix, and scene
+//! auto-exposure, which meters the prepared scene, weighs its channels as those means
+//! would ([`sensor`]).
+//!
 //! # Servos
 //!
 //! DIGIC meters exposure and white balance on the data it receives, so it sees the
@@ -238,7 +262,7 @@ impl Raw {
         self.dropped
     }
 
-    /// Returns the sites in processor codes above black, rows in image order, red at `(0, 0)`.
+    /// Returns the sites in processor codes above black, rows in image order, in the sensor's mosaic.
     #[must_use]
     pub fn plane(&self) -> &Plane<f32> {
         &self.plane
@@ -295,7 +319,11 @@ pub struct Params {
     pub black_code: f64,
     /// Correction range of the black clamp either side of `black_code`, in processor codes.
     pub clamp_range: f64,
-    /// Colour filter array of the raw plane.
+    /// Colour filter array the processor assumes the raw plane has.
+    ///
+    /// The sensor's `[sensor] cfa` shifted by the preset's `[isp] cfa_phase`. The white
+    /// balance, the demosaic, grey world and the servos' metering read each site's
+    /// colour from it.
     pub cfa: Cfa,
     /// White balance.
     pub wb: Wb,
@@ -401,7 +429,10 @@ impl Params {
             dsp_brownout_v: camera.power.dsp_brownout_v,
             black_code: nominal_black,
             clamp_range: isp.clamp_range,
-            cfa: sensor.cfa,
+            cfa: {
+                let [dx, dy] = o.phase();
+                sensor.cfa.shifted(dx, dy)
+            },
             wb,
             cam_to_srgb: colour::to_f32(&cam_to_srgb),
             tone: Tone {

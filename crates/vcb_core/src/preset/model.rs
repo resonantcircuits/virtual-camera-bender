@@ -233,6 +233,13 @@ fn validate_isp(isp: &IspOverride) -> Result<(), Error> {
     if let Some(target) = isp.ae_target {
         fraction("isp.ae_target", target)?;
     }
+    if let Some(phase) = isp.cfa_phase
+        && phase.iter().any(|&offset| offset > 1)
+    {
+        return Err(Error::config(format!(
+            "isp.cfa_phase must be two offsets of 0 or 1, columns then rows, got {phase:?}"
+        )));
+    }
     if let Some(matrix) = &isp.xyz_to_cam {
         if matrix.iter().flatten().any(|value| !value.is_finite()) {
             return Err(Error::config("isp.xyz_to_cam must contain finite values"));

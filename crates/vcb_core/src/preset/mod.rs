@@ -15,6 +15,7 @@
 //! resolution = "native"       # or "match-input"
 //! orientation = "auto"        # or "landscape", "portrait"
 //! # long_edge = 720           # with "match-input": the sensor at most 720 px long
+//! # jpeg = "normal"           # the camera's normal tables instead of the mode's
 //! [scene]
 //! headroom = 2.5              # clipped white is 2.5 times reference white
 //! shoulder_start = 0.8
@@ -23,6 +24,7 @@
 //! [bend.sensor]
 //! temperature_c = 70.0        # a heat gun on the CCD
 //! substrate_v = 13.5          # the substrate bias turned up
+//! dead_columns_per_mpix = 1.0 # blocked vertical registers, and leaks, traps, clusters
 //! [bend.bus]
 //! source_pins = [9, 8, 7]
 //! target = "pin:10"           # or "gnd"
@@ -38,6 +40,7 @@
 //! inject = { wave = "square", freq_hz = 1200.0, amplitude_v = 0.15 }
 //! [bend.optics]
 //! ir_cut_pulled_frac = 1.0    # the IR-cut filter is off the sensor
+//! decentre_frac = [0.3, 0.0]  # a lens element seated off its axis
 //! [bend.rail]
 //! load_ma = 150.0             # an added load on the 3.3 V rail
 //! [bend.clock]
@@ -78,6 +81,7 @@ use std::str::FromStr;
 use crate::Error;
 use crate::afe::{GainMod, Inject};
 use crate::bus::{Function, PotNode, Target};
+use crate::codec::Quality;
 use crate::isp::{AeMode, WbMode};
 
 #[doc(inline)]
@@ -209,12 +213,16 @@ impl FromStr for Orientation {
     }
 }
 
-/// The `[readout]` section: readout mode, sensor resolution and camera orientation.
+/// The `[readout]` section: readout mode, sensor resolution, camera orientation, JPEG quality.
 ///
 /// With `resolution = "match-input"`, `long_edge` limits the virtual sensor: the
 /// input's aspect fitted into that many pixels on its long side, so the whole chain
 /// runs at that size and the input is area-averaged onto it. The bends are sized in
 /// sensor pixels and line periods, so a small sensor shows them large.
+///
+/// `jpeg` picks the quality setting the camera writes, one of its own tables, in place
+/// of the readout mode's (`[still] jpeg`, `[movie] jpeg`): the photographer choosing
+/// another quality in the menu. An unknown name fails to parse, naming the tables.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default, deny_unknown_fields))]
@@ -233,6 +241,13 @@ pub struct Readout {
     /// [`MAX_LONG_EDGE`](Self::MAX_LONG_EDGE).
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub long_edge: Option<u32>,
+    /// JPEG quality setting the camera writes; `None` keeps the readout mode's.
+    ///
+    /// One of the camera's `[jpeg.tables]`: `"superfine"`, `"fine"` or `"normal"`. It
+    /// reaches the direct round trip and the scan's path through the compressed buffer
+    /// alike.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub jpeg: Option<Quality>,
 }
 
 impl Readout {
@@ -558,4 +573,22 @@ pub struct IspOverride {
     /// Time constant of the auto-exposure servo in seconds.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub ae_tau_s: Option<f64>,
+    /// Offset `[dx, dy]` of the mosaic the processor assumes against the sensor's, each 0 or 1.
+    ///
+    /// The processor takes the site at `(x, y)` for the colour the sensor's `[sensor]
+    /// cfa` has at `(x + dx, y + dy)`: a start-of-line or start-of-frame count off by one
+    /// in its timing, or the wrong sensor table in the firmware. Its white balance,
+    /// demosaic and metering then act on the wrong sites; the sensor and the AFE keep
+    /// the true mosaic. `[1, 0]` and `[0, 1]` develop the greens as red and blue, a
+    /// maze and a strong cast; `[1, 1]` swaps red and blue. `None` and `[0, 0]` are the
+    /// camera's own phase. See [`isp`](crate::isp).
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub cfa_phase: Option<[u8; 2]>,
+}
+
+impl IspOverride {
+    /// Returns the processor's mosaic offset `[dx, dy]`; `[0, 0]` without `cfa_phase`.
+    pub(crate) fn phase(&self) -> [u32; 2] {
+        self.cfa_phase.map_or([0, 0], |phase| phase.map(u32::from))
+    }
 }

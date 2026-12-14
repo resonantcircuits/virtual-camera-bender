@@ -18,15 +18,18 @@
 //!    `headroom` times reference white, coherently across channels. The method is
 //!    described in the preset's [`SceneInput`](crate::preset::SceneInput) and below.
 //! 3. Lens. Natural vignetting dims the image towards the corners by the cos^4 law:
-//!    with `r` the distance from the centre relative to the half-diagonal, the light
-//!    is multiplied by `(1 + r^2 tan^2 a)^-2`, where the corner field angle `a` is
-//!    chosen so the corner loses `vignette_stops`: `tan^2 a = 2^(stops / 2) - 1`.
+//!    with `r` the distance from the optical axis relative to the half-diagonal, the
+//!    light is multiplied by `(1 + r^2 tan^2 a)^-2`, where the corner field angle `a`
+//!    is chosen so the corner loses `vignette_stops`: `tan^2 a = 2^(stops / 2) - 1`.
+//!    The axis is the frame's centre unless `[bend.optics] decentre_frac` moves it.
 //! 4. Colour. Linear sRGB is converted into the sensor's own primaries: the camera's
 //!    colour matrix ([`Params::srgb_to_cam`]) followed by division by the daylight
 //!    white-balance gains, the inverse of what the image processor applies. A
 //!    saturated colour outside the sensor's gamut can map to a negative response in
 //!    one channel; a photosite cannot hold negative charge, so it is clipped to zero.
-//! 5. Near infrared, with `[bend.optics]` only: where the IR-cut filter has slid off
+//! 5. Lateral colour, where the lens has any: the red and blue images are scaled about
+//!    the optical axis against the green one ([`LateralCa`], described below).
+//! 6. Near infrared, with `[bend.optics]` only: where the IR-cut filter has slid off
 //!    the sensor, the scene's estimated near infrared, defocused, adds charge to every
 //!    channel ([`Optics`], described below).
 //!
@@ -42,6 +45,50 @@
 //! channel clipped, the pixel becomes `headroom` times white. Detection happens
 //! after resampling, so on a downscaled sensor a photosite counts as clipped only
 //! where its whole footprint clipped. `headroom = 1` leaves the input unchanged.
+//!
+//! # Lateral chromatic aberration
+//!
+//! Glass bends short wavelengths more than long ones, and the correction of a compact
+//! zoom leaves a residual difference of magnification between the colours: lateral
+//! colour. Each photosite's dye passes one band, so on the sensor the red and blue
+//! images are the green image scaled about the optical axis. With `frac = [red,
+//! blue]` the camera's `[lens] lateral_ca_frac`, or the preset's `[bend.optics]
+//! lateral_ca_frac` in its place, the point that green images at `p` is imaged in red
+//! at `a + (1 + red) (p - a)` and in blue at `a + (1 + blue) (p - a)`, `a` the optical
+//! axis. At the corner of a centred lens the shift is `frac` times the half diagonal,
+//! the figure a lens test reports in per cent of the centre-to-corner distance. The
+//! fraction holds at every sensor size, so a match-input render shows the native
+//! fringes at its own scale. A colour fringes where the image has edges: on the side
+//! of a bright object away from the axis the channel magnified more, on the side
+//! towards it the channel magnified less.
+//!
+//! `[bend.optics] decentre_frac = [x, y]` moves the axis `x` half widths right of the
+//! frame's centre and `y` half heights below it, an element seated off its axis. The
+//! shift grows with the distance from the axis, so the fringes widen towards the far
+//! side of the frame and vanish at the axis; to first order the decentred lateral
+//! colour is the centred one plus a uniform shift of each image by `-frac` times the
+//! axis's offset, the constant lateral colour a decentred element is known for. The
+//! vignetting centres on the axis too.
+//!
+//! A scaling about a point is separable: each of the red and blue planes is resampled
+//! along its rows and then down its columns, every output sample at `q` reading the
+//! source at `a + (q - a) / (1 + frac)` through a normalised Lanczos window of three
+//! lobes (six taps), the edge samples repeated beyond the frame, and the lobes'
+//! undershoot next to bright edges clipped at zero. A shift of a fraction of a pixel
+//! stays sharp, a channel without a shift is left untouched, and without lateral
+//! colour the step is skipped, so the bytes are those of a lens without it. The step
+//! acts on the sensor's primaries, after the colour conversion, since those are the
+//! bands the dyes pass; the vignetting is evaluated where green lands rather than
+//! where each colour does, a difference below 10^-4 of the light at a shift of a few
+//! thousandths. The near infrared, imaged separately (below), takes red's
+//! magnification, the nearest band: glass disperses less beyond red, and the NIR image
+//! is defocused over several times any such shift, so its own, larger magnification
+//! would not show.
+//!
+//! Left out: the higher orders of lateral colour, which grow faster than the distance
+//! from the axis; the spread of each colour over its dye's band, which blurs a fringe
+//! along the radius; the tilt of the focal plane and the coma that a decentred element
+//! also brings, which need a lens blur the model does not have.
 //!
 //! # Near infrared without the IR-cut filter
 //!
@@ -115,10 +162,11 @@
 //!    gives 1 in green, the channel the white balance leaves alone).
 //!
 //! Sizes are fractions of the frame, so a match-input render is the native look
-//! downscaled. Left out: the deep red (650 to 700 nm) that the hot mirror also
-//! attenuates, which without it would lift red a little further; the lens's focus
-//! shift within the visible; any wavelength dependence of the vignetting; the
-//! aperture's effect on the width of the filter's shadow. The bend has neither memory
+//! downscaled. With lateral colour the NIR image is scaled at red's magnification
+//! before it is added (above). Left out: the deep red (650 to 700 nm) that the hot
+//! mirror also attenuates, which without it would lift red a little further; the
+//! lens's focus shift within the visible; any wavelength dependence of the
+//! vignetting; the aperture's effect on the width of the filter's shadow. The bend has neither memory
 //! nor randomness: the filter's position is a knob, and the NIR image is rebuilt every
 //! frame in the working planes of [`State`], allocated on the first frame.
 //!
@@ -126,6 +174,7 @@
 //! 1.0 in the brightest channel; [`sensor::expose`](crate::sensor::expose) consumes it.
 
 mod highlight;
+mod lens;
 pub(crate) mod model;
 mod optics;
 
@@ -137,6 +186,8 @@ use crate::plane::Plane;
 use crate::resample::{self, Turn};
 use crate::{Camera, Error, Preset, Scene, Timing, colour};
 
+#[doc(inline)]
+pub use lens::LateralCa;
 #[doc(inline)]
 pub use optics::Optics;
 
@@ -181,6 +232,13 @@ pub struct Params {
     pub shoulder_start: f32,
     /// Illumination falloff of the lens at the image corner in stops.
     pub vignette_stops: f32,
+    /// Optical axis off the frame's centre, in fractions of the half width and height.
+    ///
+    /// The vignetting and the lateral colour centre on it; the preset's `[bend.optics]
+    /// decentre_frac`, else `[0, 0]`.
+    pub decentre_frac: [f32; 2],
+    /// The lens's lateral colour; `None` where neither red nor blue is displaced.
+    pub lateral_ca: Option<LateralCa>,
     /// The IR-cut filter slid off the sensor; `None` while it covers the whole sensor.
     pub optics: Option<Optics>,
 }
@@ -191,11 +249,12 @@ impl Params {
     /// The sensor response always comes from the camera file: its `xyz_to_cam` matrix
     /// and daylight gains. Preset overrides change only what the image processor
     /// assumes, so they show up as colour errors, as on a real camera. The highlight
-    /// reconstruction comes from the preset's `[scene]` section, the vignetting from
-    /// the camera's `[lens]`. The preset's `[bend.optics]` with the filter pulled at
-    /// all, together with the camera's `[sensor] nir_response` and `[lens]` blurs,
-    /// gives [`Optics`]; with the filter in place (`ir_cut_pulled_frac = 0`) there is
-    /// none and the stage computes exactly as without the bend.
+    /// reconstruction comes from the preset's `[scene]` section, the vignetting and the
+    /// lateral colour from the camera's `[lens]`, which the preset's `[bend.optics]`
+    /// decentres and whose lateral colour it may replace. The bend with the filter
+    /// pulled at all, together with the camera's `[sensor] nir_response` and `[lens]`
+    /// blurs, gives [`Optics`]; with the filter in place (`ir_cut_pulled_frac = 0`)
+    /// there is none and the stage computes exactly as without the bend.
     ///
     /// # Errors
     ///
@@ -213,6 +272,11 @@ impl Params {
             headroom: preset.scene.headroom as f32,
             shoulder_start: preset.scene.shoulder_start as f32,
             vignette_stops: camera.lens.vignette_stops as f32,
+            decentre_frac: preset
+                .bend
+                .optics
+                .map_or([0.0, 0.0], |bend| bend.decentre_frac.map(|f| f as f32)),
+            lateral_ca: LateralCa::resolve(camera, preset.bend.optics.as_ref()),
             optics: preset
                 .bend
                 .optics
@@ -225,14 +289,18 @@ impl Params {
 /// Working memory of scene preparation, reused across frames.
 ///
 /// Holds the planes of the near-infrared image and its defocus kernel, used only with
-/// [`Params::optics`]. They carry nothing from one frame to the next, so the stage
-/// has no memory: the default, the state after a reset, allocates nothing, and the
-/// planes are sized on the first frame with the filter pulled.
+/// [`Params::optics`], and the resampling weights and plane of the lateral colour,
+/// used only with [`Params::lateral_ca`]. They carry nothing from one frame to the
+/// next, so the stage has no memory: the default, the state after a reset, allocates
+/// nothing, and each is sized on the first frame that needs it.
 #[derive(Debug, Clone)]
 pub struct State {
     /// The NIR estimate, then the defocused image; and the horizontal blur in between.
     nir: [Plane<f32>; 2],
     kernel: Vec<f32>,
+    /// The lateral colour's weights and the horizontal pass between its two.
+    taps: lens::Taps,
+    across: Plane<f32>,
 }
 
 impl Default for State {
@@ -240,6 +308,8 @@ impl Default for State {
         Self {
             nir: [Plane::new(0, 0), Plane::new(0, 0)],
             kernel: Vec::new(),
+            taps: lens::Taps::default(),
+            across: Plane::new(0, 0),
         }
     }
 }
@@ -272,13 +342,40 @@ pub fn prepare(params: &Params, state: &mut State, input: &Scene, out: &mut Scen
         let shoulder = highlight::Shoulder::new(params.headroom, params.shoulder_start);
         highlight::reconstruct(&shoulder, out);
     }
-    let vignette = Vignette::new(params.vignette_stops, out.width(), out.height());
-    match &params.optics {
-        None => to_sensor(params, &vignette, out, None),
-        Some(optics) => {
-            let State { nir, kernel } = state;
+    let vignette = Vignette::new(
+        params.vignette_stops,
+        params.decentre_frac,
+        out.width(),
+        out.height(),
+    );
+    let State {
+        nir,
+        kernel,
+        taps,
+        across,
+    } = state;
+    match (&params.optics, &params.lateral_ca) {
+        (None, None) => to_sensor(params, &vignette, out, None),
+        (Some(optics), None) => {
             optics.defocused_nir(out, &vignette, nir, kernel);
             to_sensor(params, &vignette, out, Some((optics, &nir[0])));
+        }
+        (optics, Some(lateral_ca)) => {
+            // The visible images first, apart by colour, then the near infrared, which
+            // the lens images at red's magnification.
+            if let Some(optics) = optics {
+                optics.defocused_nir(out, &vignette, nir, kernel);
+            }
+            to_sensor(params, &vignette, out, None);
+            lateral_ca.apply(out, taps, across);
+            if let Some(optics) = optics {
+                let [defocused, scratch] = nir;
+                if lateral_ca.frac[0] != 0.0 {
+                    let red = lateral_ca.magnification()[0];
+                    lateral_ca.scale(defocused, red, taps, scratch);
+                }
+                add_nir(optics, defocused, out);
+            }
         }
     }
 }
@@ -298,13 +395,16 @@ struct Vignette {
 
 impl Vignette {
     /// Returns the falloff of `stops` at the corners of a `width` by `height` sensor.
-    fn new(stops: f32, width: u32, height: u32) -> Self {
-        let (cx, cy) = (0.5 * width as f32, 0.5 * height as f32);
+    ///
+    /// The falloff centres on the optical axis, `decentre_frac` of the half width and
+    /// height off the frame's centre; the half diagonal that scales it is the frame's.
+    fn new(stops: f32, decentre_frac: [f32; 2], width: u32, height: u32) -> Self {
+        let (half_w, half_h) = (0.5 * width as f32, 0.5 * height as f32);
         Self {
             tan_sq: math::powf(2f32, 0.5 * stops) - 1.0,
-            cx,
-            cy,
-            inv_diagonal_sq: 1.0 / cx.mul_add(cx, cy * cy),
+            cx: half_w * (1.0 + decentre_frac[0]),
+            cy: half_h * (1.0 + decentre_frac[1]),
+            inv_diagonal_sq: 1.0 / half_w.mul_add(half_w, half_h * half_h),
         }
     }
 
@@ -362,17 +462,37 @@ fn to_sensor(
                 *g = (cam[1] * scale[1] * falloff).max(0.0);
                 *b = (cam[2] * scale[2] * falloff).max(0.0);
             }
-            let leak = nir.and_then(|(optics, plane)| {
-                optics
-                    .row_gains(y as u32, height)
-                    .map(|gains| (gains, plane.row(y as u32)))
-            });
-            if let Some((gains, nir)) = leak {
-                for (channel, gain) in [&mut *rs, &mut *gs, &mut *bs].into_iter().zip(gains) {
-                    for (value, &radiance) in channel.iter_mut().zip(nir) {
-                        *value = gain.mul_add(radiance, *value);
-                    }
-                }
+            if let Some((optics, plane)) = nir {
+                add_row_nir(optics, plane, y as u32, height, [rs, gs, bs]);
             }
         });
+}
+
+/// Adds the defocused NIR image `nir` to the camera RGB of `scene`, in place.
+fn add_nir(optics: &Optics, nir: &Plane<f32>, scene: &mut Scene) {
+    let (width, height) = (scene.width() as usize, scene.height());
+    if width == 0 {
+        return;
+    }
+    let [red, green, blue] = scene.planes_mut();
+    red.data_mut()
+        .par_chunks_mut(width)
+        .zip(green.data_mut().par_chunks_mut(width))
+        .zip(blue.data_mut().par_chunks_mut(width))
+        .enumerate()
+        .for_each(|(y, ((rs, gs), bs))| {
+            add_row_nir(optics, nir, y as u32, height, [rs, gs, bs]);
+        });
+}
+
+/// Adds row `y` of `nir`, weighed by the row's [`Optics::row_gains`], to one row of channels.
+fn add_row_nir(optics: &Optics, nir: &Plane<f32>, y: u32, height: u32, rows: [&mut [f32]; 3]) {
+    if let Some(gains) = optics.row_gains(y, height) {
+        let radiance = nir.row(y);
+        for (channel, gain) in rows.into_iter().zip(gains) {
+            for (value, &radiance) in channel.iter_mut().zip(radiance) {
+                *value = gain.mul_add(radiance, *value);
+            }
+        }
+    }
 }

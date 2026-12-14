@@ -54,6 +54,7 @@ fn bent(mut preset: Preset, temperature_c: Option<f64>, substrate_v: Option<f64>
     preset.bend.sensor = Some(SensorBend {
         temperature_c,
         substrate_v,
+        ..SensorBend::default()
     });
     preset
 }
@@ -138,6 +139,7 @@ fn the_camera_s_own_temperature_and_bias_render_byte_identically() {
     let own = SensorBend {
         temperature_c: Some(camera.sensor.reference_temp_c),
         substrate_v: Some(camera.sensor.substrate_v),
+        ..SensorBend::default()
     };
     for mode in [Mode::Still, Mode::Movie] {
         // A long exposure too, where dark charge, hot photosites and clipping all count.
@@ -793,6 +795,7 @@ fn out_of_range_temperatures_and_biases_are_rejected() {
         Some(SensorBend {
             temperature_c: Some(70.0),
             substrate_v: Some(13.5),
+            ..SensorBend::default()
         })
     );
     let empty: Preset = toml::from_str("camera = \"a520\"\n[bend.sensor]").unwrap();

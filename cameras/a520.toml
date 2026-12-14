@@ -15,6 +15,7 @@ year = 2005
 vignette_stops = 0.6                # PROVISIONAL: corner falloff of a wide-open compact zoom, cos^4 law
 nir_defocus_frac = 0.003            # PROVISIONAL: NIR focuses behind the sensor (1-2 px at f/4) and its charge spreads in the silicon; 6.8 px, the soft glow of full-spectrum photos, by eye
 filter_edge_blur_frac = 0.06        # PROVISIONAL: IR-cut filter edge shadow, gap / f-number: an assumed 1 mm gap at f/4 (f/2.6-5.5, section 1) of the 4.26 mm height
+lateral_ca_frac = [0.0, 0.0]        # PROVISIONAL: red and blue shift against green at the corner, fraction of the half diagonal; unmeasured. Imaging Resource found "only very faint coloration" in the right-hand corners of the A520's wide-angle frame and none at normal or telephoto (A520 review, 2005), dpreview "very little" fringing: under a pixel at the corner, below 0.0007, sign and red-blue split unknown
 
 [sensor]
 native_width = 2272                 # A: largest JPEG size (key constants)

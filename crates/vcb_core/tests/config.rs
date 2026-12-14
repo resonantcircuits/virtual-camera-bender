@@ -406,6 +406,7 @@ fn milestone3_preset() -> Preset {
         nir_weights: [0.6, 0.3, 0.02],
         foliage_nir: 5.0,
         nir_scale: 1.5,
+        ..OpticsBend::default()
     });
     preset.bend.rail = Some(RailBend {
         load_ma: 150.0,

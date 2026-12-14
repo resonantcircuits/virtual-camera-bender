@@ -167,6 +167,18 @@ pub struct Lens {
     /// A filter partly slid off the sensor sits out of focus in front of it, so the
     /// boundary between filtered and unfiltered light is blurred over this width.
     pub filter_edge_blur_frac: f64,
+    /// Lateral chromatic aberration `[red, blue]`: each image's shift against green at the corner.
+    ///
+    /// The radial displacement of the red and of the blue image against the green one
+    /// at the corner of the frame, as a fraction of the distance from the centre to the
+    /// corner (the half diagonal), positive outward, each in `[-0.05, 0.05]`: the
+    /// figure a lens test gives in per cent of the centre-to-corner distance, divided
+    /// by 100. Lateral colour is a difference of magnification, so each image is
+    /// scaled about the optical axis by `1 + frac` and the displacement grows in
+    /// proportion to the distance from the axis. `[0, 0]`, the default, is a lens
+    /// without lateral colour.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub lateral_ca_frac: [f64; 2],
 }
 
 /// The `[still]` section: full-sensor readout behind the mechanical shutter.

@@ -1,9 +1,9 @@
 //! Exposure: scene radiance integrated into photosite charge behind the colour filters.
 //!
-//! The sensor is an interline CCD with an RGGB Bayer colour filter array: photosite
-//! `(0, 0)` is red, `(1, 0)` and `(0, 1)` are green, `(1, 1)` is blue, repeating every
-//! two columns and rows. [`expose`] computes the electrons of every photosite in this
-//! order (research section 3 for the numbers):
+//! The sensor is an interline CCD with a Bayer colour filter array, on the A520 RGGB
+//! (`[sensor] cfa`): photosite `(0, 0)` is red, `(1, 0)` and `(0, 1)` are green,
+//! `(1, 1)` is blue, repeating every two columns and rows. [`expose`] computes the
+//! electrons of every photosite in this order (research section 3 for the numbers):
 //!
 //! 1. Exposure: `radiance[filter] * white_fraction * full_well_e * exposure_s /
 //!    nominal_exposure_s * exposure_scale`, so at the nominal exposure reference white
@@ -13,6 +13,11 @@
 //!    ([`Ae::Scene`]), when it is `target / luminance`, the luminance being the
 //!    prepared scene's mean times `exposure_s / nominal_exposure_s`, clamped to two
 //!    stops either way (with a light leak, `(target - leak) / luminance`, below). The
+//!    luminance weighs the channels as the image processor's metering of the mosaic
+//!    would: with a preset's `[isp] cfa_phase` the processor takes sites for other
+//!    colours, and channel `a` weighs `Σ_b w_b * share(b, a)`, `w_b` the weight of
+//!    channel `b` and `share(b, a)` the fraction of the sites taken for `b` that are
+//!    `a` (see [`isp`](crate::isp)). The
 //!    image processor's auto-exposure servo sets it instead once it has metered a
 //!    frame ([`Params::exposure_scale`]). Auto-exposure therefore compensates a changed
 //!    exposure time within its two stops, as the camera's aperture would; with a fixed
@@ -45,6 +50,11 @@
 //!    light reaching the vertical register adds the same charge to every photosite
 //!    of a column (below). A light leak, which no shutter blocks, smears in both
 //!    modes.
+//!
+//! A damaged array, from a preset's `[bend.sensor]` defect densities, acts twice:
+//! between steps 4 and 5 its dead photosites lose their charge and its hot ones gain
+//! their dark charge with its shot noise, and after step 6 its vertical registers act
+//! on the packets as they carry them out (below).
 //!
 //! # Temperature and substrate bias
 //!
@@ -171,6 +181,75 @@
 //! light being steady. The leak has no state and draws no randomness of its own, and
 //! every value of it is a knob a running camera keeps.
 //!
+//! # Column and cluster defects
+//!
+//! A clean A520 has its factory defects concealed by the processor's defect map, so
+//! the camera's nominal is none; damage after the factory is in no map, and the model
+//! conceals nothing. A preset's `[bend.sensor]` damages the array, as
+//! static discharge, age or a fall does, with five densities, each in defects per
+//! megapixel of the camera's native sensor ([`Defects`]):
+//!
+//! - **A blocked register** (`dead_columns_per_mpix`). An interline CCD moves each
+//!   column's packets down its vertical register to the horizontal register, which
+//!   lies beside the row read first: row 0 for a top-down readout, the last row for a
+//!   bottom-up one. A register blocked or shorted to the substrate at row `r` passes
+//!   no packet from beyond it, so the column holds nothing from `r` to the far edge,
+//!   whatever the light, while the rows between the defect and the register read as
+//!   usual.
+//! - **A leaking register site** (`hot_columns_per_mpix`). A generation centre in the
+//!   register adds its charge to every packet that crosses it during its line period,
+//!   so the column is brighter by that charge from `r` to the far edge. Each leak adds
+//!   2 % to 50 % of the nominal full well per packet at the reference temperature
+//!   (PROVISIONAL, log-uniform), times the dark current's factor `k`, with its own shot
+//!   noise; the register's capacity is taken to exceed the well, so the excess is
+//!   clipped downstream by the output stage and the converter.
+//! - **A trap** (`trap_columns_per_mpix`, `trap_capacity_e`). A trap at row `r` takes
+//!   the first electrons of every packet that crosses it, up to its capacity `C`, and
+//!   then releases the fraction `p` of everything it holds into the same packet, so
+//!   for the packets `q_n` of rows `r`, `r + 1`, ... (top-down) and the charge `h`
+//!   held, starting empty each frame: `t = min(q_n, C)`, `h += t`, `q_n += p h - t`,
+//!   `h -= p h`. The charge is conserved, so a long flat run settles where the trap
+//!   gives back what it takes; until then, over about `1 / p` rows from the trap and
+//!   after every rise of the signal along the column, each packet loses up to `C`.
+//!   The column is dark beyond a trap where the signal lies below its capacity and
+//!   hardly touched where it lies far above it, and behind a bright run the held
+//!   charge returns as a trail into the darker packets after it. Each trap's capacity
+//!   is `trap_capacity_e` (default 500 electrons, 4 % of reference white at the
+//!   nominal exposure) times a factor of 0.5 to 2, and its release time 20 to 200
+//!   native line periods (both PROVISIONAL, log-uniform), `p = 1 - e^(-L / τ)` for the
+//!   `L` native lines a virtual row stands for, so the trail keeps its share of the
+//!   frame at every sensor size.
+//! - **Clusters** (`dead_clusters_per_mpix`, `hot_clusters_per_mpix`). A cluster is a
+//!   seed photosite and each of its eight neighbours with the chance 0.35
+//!   (PROVISIONAL), 3.8 sites on average. A dead photodiode collects nothing, neither
+//!   light nor dark charge; a hot one collects a dark charge of 0.1 to 2 nominal full
+//!   wells at the nominal exposure and reference temperature (PROVISIONAL,
+//!   log-uniform per cluster), growing with the exposure time and `k`, with its shot
+//!   noise, and a cluster beyond the well blooms like scene light.
+//!
+//! The register defects act on the packets as they leave, after the well, the
+//! bloom and the smear, in the order a packet from the far edge meets them; a dead
+//! photosite's empty packet still gains a leak's charge on its way out. The demosaic
+//! turns a one-column defect into a coloured pair, the processor having no defect map
+//! for it.
+//!
+//! The defects belong to the unit. Every native column hosts a register defect of
+//! each kind with the chance `density * native_height * 10^-6`, at a hashed row, and
+//! every square of 32 by 32 native photosites seeds a cluster of each kind with the
+//! chance `density * 1024 * 10^-6`, at a hashed site; the kinds use their own salts
+//! of the camera's `unit_seed`, as the hot photosites do, so a unit keeps its defects
+//! from frame to frame, through other sections' changes and the preset's seed, and a
+//! higher density keeps the defects of a lower one and adds to them. The virtual
+//! sensor shows each at the photosite or column whose span holds the native one's
+//! centre, at full strength: the same number of defects at the same fractions of the
+//! frame at every size, each one photosite or column wide, so a 300 px gallery tile
+//! shows the native render's defects, larger. The hot photosites
+//! (`hot_pixels_per_mpix`) are hashed per virtual photosite instead and thin out on a
+//! small sensor. The defects are applied to the full array, so in the movie mode's
+//! line-skipped readout a column defect stays a column. Resolved once per
+//! configuration, the defects cost a pass over their own sites and columns per frame,
+//! nothing without them.
+//!
 //! # Smear
 //!
 //! Sony quotes smear in decibels by the V/10 method: the smear signal relative to the
@@ -199,6 +278,8 @@
 //! [`expose`] writes a [`Charge`] plane in electrons at sensor resolution, which
 //! [`readout::read`](crate::readout::read) transfers out of the array.
 
+mod defects;
+
 use std::fmt::{self, Display, Formatter};
 
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefMutIterator, ParallelIterator};
@@ -207,11 +288,14 @@ use rayon::slice::ParallelSliceMut;
 use crate::math;
 use crate::noise;
 use crate::plane::Plane;
-use crate::preset::{Edge, LeakBend, Mode};
+use crate::preset::{Edge, IspOverride, LeakBend, Mode};
 use crate::readout::Direction;
 use crate::scene::Channel;
 use crate::validate::positive;
 use crate::{Camera, Error, Preset, Scene, Timing, colour};
+
+#[doc(inline)]
+pub use defects::{ColumnDefect, ColumnKind, Defects, SiteDefect, SiteKind};
 
 /// Salt of the sensor's temporal noise sources.
 const SALT: u32 = noise::salt("sensor");
@@ -318,7 +402,12 @@ const MAX_WELL_RATIO: f64 = 2.0;
 /// a volt below nominal does it stop clearing the photodiodes and the smear grow.
 const SHUTTER_MARGIN_V: f64 = 1.0;
 
-/// Layout of the colour filter array.
+/// Layout of the colour filter array: the four phases of the Bayer pattern.
+///
+/// Each names the colours of the 2 by 2 quad at `(0, 0)` in raster order. The sensor's
+/// layout is the camera's `[sensor] cfa`; the image processor's idea of it, which a
+/// preset's `[isp] cfa_phase` can shift, is another of the four
+/// ([`shifted`](Self::shifted)).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Cfa {
@@ -326,18 +415,67 @@ pub enum Cfa {
     #[default]
     #[cfg_attr(feature = "serde", serde(rename = "RGGB"))]
     Rggb,
+    /// Bayer pattern with red at `(1, 0)` and blue at `(0, 1)`.
+    #[cfg_attr(feature = "serde", serde(rename = "GRBG"))]
+    Grbg,
+    /// Bayer pattern with blue at `(1, 0)` and red at `(0, 1)`.
+    #[cfg_attr(feature = "serde", serde(rename = "GBRG"))]
+    Gbrg,
+    /// Bayer pattern with blue at `(0, 0)` and red at `(1, 1)`.
+    #[cfg_attr(feature = "serde", serde(rename = "BGGR"))]
+    Bggr,
 }
 
 impl Cfa {
     /// Returns the filter colour of the photosite at column `x`, row `y`.
     #[must_use]
     pub fn channel(self, x: u32, y: u32) -> Channel {
+        let [dx, dy] = self.phase();
+        match ((x & 1) ^ dx, (y & 1) ^ dy) {
+            (0, 0) => Channel::Red,
+            (1, 1) => Channel::Blue,
+            _ => Channel::Green,
+        }
+    }
+
+    /// Returns the layout read `dx` columns and `dy` rows further along the pattern.
+    ///
+    /// Its colour at `(x, y)` is this layout's at `(x + dx, y + dy)`. An odd shift along
+    /// one axis turns the greens into reds or blues and back; along both, it swaps red
+    /// and blue; an even shift is the same layout.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vcb_core::sensor::Cfa;
+    ///
+    /// assert_eq!(Cfa::Rggb.shifted(1, 1), Cfa::Bggr);
+    /// assert_eq!(Cfa::Rggb.shifted(1, 0).channel(0, 0), Cfa::Rggb.channel(1, 0));
+    /// assert_eq!(Cfa::Grbg.shifted(1, 0), Cfa::Rggb);
+    /// ```
+    #[must_use]
+    pub fn shifted(self, dx: u32, dy: u32) -> Self {
+        let [px, py] = self.phase();
+        Self::from_phase([(px ^ dx) & 1, (py ^ dy) & 1])
+    }
+
+    /// Returns the column and row of the RGGB pattern at which this layout starts.
+    fn phase(self) -> [u32; 2] {
         match self {
-            Self::Rggb => match (x % 2, y % 2) {
-                (0, 0) => Channel::Red,
-                (1, 1) => Channel::Blue,
-                _ => Channel::Green,
-            },
+            Self::Rggb => [0, 0],
+            Self::Grbg => [1, 0],
+            Self::Gbrg => [0, 1],
+            Self::Bggr => [1, 1],
+        }
+    }
+
+    /// Returns the layout that starts at column `phase[0]`, row `phase[1]` of RGGB, each 0 or 1.
+    fn from_phase(phase: [u32; 2]) -> Self {
+        match phase {
+            [0, 0] => Self::Rggb,
+            [1, 0] => Self::Grbg,
+            [0, 1] => Self::Gbrg,
+            _ => Self::Bggr,
         }
     }
 }
@@ -346,6 +484,9 @@ impl Display for Cfa {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Rggb => "RGGB",
+            Self::Grbg => "GRBG",
+            Self::Gbrg => "GBRG",
+            Self::Bggr => "BGGR",
         })
     }
 }
@@ -482,6 +623,11 @@ pub struct Params {
     /// Resolved from the preset's `[bend.leak]`; absent without the section or where
     /// its light puts no charge on any channel, `radiance = 0` among them.
     pub leak: Option<Leak>,
+    /// The unit's column and cluster defects; `None` where the sensor has none.
+    ///
+    /// Resolved from the preset's `[bend.sensor]` defect densities at the virtual
+    /// sensor's size, with their charges at its temperature and the frame's exposure.
+    pub defects: Option<Defects>,
     /// Exposure scale of the image processor's auto-exposure servo; it replaces `ae` when set.
     ///
     /// `None` when resolved. The simulator sets it before each frame from
@@ -559,6 +705,13 @@ impl Params {
                         (0..3).map(|k| LUMINANCE[k] * cam_to_srgb[k][c]).sum();
                     (through_matrix * wb[c]) as f32
                 });
+                // The meter reads the sites as the processor believes their colours.
+                let phase = preset.isp.as_ref().map_or([0, 0], IspOverride::phase);
+                let weights = if phase == [0, 0] {
+                    weights
+                } else {
+                    believed_weights(sensor.cfa, phase, weights)
+                };
                 let target = preset
                     .isp
                     .as_ref()
@@ -574,6 +727,8 @@ impl Params {
             Some(bend) => Leak::resolve(bend, camera, timing, white_e)?,
             None => None,
         };
+        let exposure_ratio = exposure_s / sensor.nominal_exposure_s;
+        let defects = Defects::resolve(&bend, camera, timing, dark_ratio, exposure_ratio);
         Ok(Self {
             full_well_e: sensor.full_well_e as f32,
             white_fraction: sensor.white_fraction as f32,
@@ -601,6 +756,7 @@ impl Params {
             smear,
             ae,
             leak,
+            defects,
             exposure_scale: None,
             seed: noise::stage_seed(preset.seed, SALT),
             unit_seed: sensor.unit_seed,
@@ -670,6 +826,31 @@ impl Params {
             .mul_add(self.temperature_c - self.reference_temp_c, 1.0)
             .max(0.0)
     }
+}
+
+/// Returns the meter's weights of the true channels when the processor's mosaic is shifted.
+///
+/// The processor weighs the mean of the sites it takes for channel `b` by
+/// `weights[b]`; with its mosaic shifted by `phase` against the sensor's `cfa`, those
+/// sites hold other colours. Over a smooth scene the mean of a site class is the mean
+/// of the true channels its sites hold, so channel `a` weighs `Σ_b weights[b] *
+/// share(b, a)`, `share(b, a)` the fraction of the sites taken for `b` that are `a`.
+fn believed_weights(cfa: Cfa, phase: [u32; 2], weights: [f32; 3]) -> [f32; 3] {
+    let believed = cfa.shifted(phase[0], phase[1]);
+    let mut counts = [[0u32; 3]; 3];
+    for y in 0..CFA_PERIOD {
+        for x in 0..CFA_PERIOD {
+            counts[believed.channel(x, y).index()][cfa.channel(x, y).index()] += 1;
+        }
+    }
+    std::array::from_fn(|a| {
+        (0..3)
+            .map(|b| {
+                let sites: u32 = counts[b].iter().sum();
+                weights[b] * counts[b][a] as f32 / sites.max(1) as f32
+            })
+            .sum()
+    })
 }
 
 /// Returns the dark current at `temperature_c` relative to the reference temperature's.
@@ -923,7 +1104,7 @@ pub fn expose(params: &Params, state: &mut State, scene: &Scene, index: u64, out
         .antibloom_ratio
         .mul_add(params.drain_ratio, params.well_ratio)
         * params.full_well_e;
-    let any_spill = integrate(
+    let mut any_spill = integrate(
         params,
         scene,
         leak.as_ref(),
@@ -932,6 +1113,10 @@ pub fn expose(params: &Params, state: &mut State, scene: &Scene, index: u64, out
         spill_level,
         out,
     );
+    let frame_seed = params.seed ^ index;
+    if let Some(defects) = &params.defects {
+        any_spill |= defects.apply_sites(&mut out.plane, frame_seed, spill_level);
+    }
     if any_spill {
         bloom(spill_level, full_well, &mut out.plane, carry);
     } else {
@@ -953,26 +1138,28 @@ pub fn expose(params: &Params, state: &mut State, scene: &Scene, index: u64, out
         leak.column_sums(params.cfa, leak_columns);
         leak_columns.as_slice()
     });
-    if scene_light.is_none() && leak_light.is_none() {
-        return;
-    }
-    let scale = smear * electrons_per_unit / height as f32;
-    let leak_scale = leak_smear.unwrap_or(0.0) / height as f32;
-    let frame_seed = params.seed ^ index;
-    out.plane
-        .data_mut()
-        .par_chunks_mut(width as usize)
-        .enumerate()
-        .for_each(|(y, row)| {
-            for (x, e) in row.iter_mut().enumerate() {
-                let mut added = scene_light.map_or(0.0, |light| scale * light[x] as f32);
-                if let Some(light) = leak_light {
-                    added = leak_scale.mul_add(light[x] as f32, added);
+    if scene_light.is_some() || leak_light.is_some() {
+        let scale = smear * electrons_per_unit / height as f32;
+        let leak_scale = leak_smear.unwrap_or(0.0) / height as f32;
+        out.plane
+            .data_mut()
+            .par_chunks_mut(width as usize)
+            .enumerate()
+            .for_each(|(y, row)| {
+                for (x, e) in row.iter_mut().enumerate() {
+                    let mut added = scene_light.map_or(0.0, |light| scale * light[x] as f32);
+                    if let Some(light) = leak_light {
+                        added = leak_scale.mul_add(light[x] as f32, added);
+                    }
+                    let noise = noise::gauss(x as u32, y as u32, SALT_SMEAR, frame_seed);
+                    *e += (added + added.sqrt() * noise).max(0.0);
                 }
-                let noise = noise::gauss(x as u32, y as u32, SALT_SMEAR, frame_seed);
-                *e += (added + added.sqrt() * noise).max(0.0);
-            }
-        });
+            });
+    }
+    // The packets leave through the vertical registers, smear and all.
+    if let Some(defects) = &params.defects {
+        defects.apply_registers(&mut out.plane, frame_seed);
+    }
 }
 
 /// Returns the exposure scale for `scene`, metering it when auto-exposure is on.

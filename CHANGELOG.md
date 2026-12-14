@@ -51,6 +51,60 @@ full render, and the gain modulation tilts.
 - `docs/ARCHITECTURE.md` explains the clean camera's red and blue excess far from the
   register: the trail carries charge into the other mosaic row, whose larger
   white-balance gain develops it as colour.
+### Stage 22b
+
+Four small physical models in the core: the JPEG quality, the processor's mosaic
+phase, the lens's lateral colour with a decentred element, and a damaged CCD.
+
+#### Added
+
+- `[readout] jpeg` (`"superfine"`, `"fine"` or `"normal"`): the quality the camera
+  writes, one of its own tables, in place of the readout mode's, as the photographer
+  picks it in the menu. It reaches the direct round trip and the compressed buffer's
+  scan alike; on the tests' gradient scene the normal tables write a fifth of
+  superfine's scan, with block edges stepping 2.4 times the steps within. An unknown
+  name fails to parse, naming the three. `vcb render`, `render-video`, `sheet` and
+  `inspect` take `--jpeg`.
+- `[isp] cfa_phase = [dx, dy]`, each 0 or 1: the processor takes the site at `(x, y)`
+  for the colour the sensor has at `(x + dx, y + dy)`. Its white balance, demosaic,
+  grey world and servos act on the wrong sites, the sensor and the AFE keep the true
+  mosaic. `[1, 0]` and `[0, 1]` develop a maze under a magenta cast, `[1, 1]` swaps red
+  and blue. The metering measures what the processor believes: grey world takes the
+  cast back and keeps the maze, and scene auto-exposure weighs the channels as the
+  exposure servo's believed means do, so the servo does not jump after a scene-metered
+  first frame. `[sensor] cfa` accepts the four Bayer phases, `RGGB`, `GRBG`, `GBRG` and
+  `BGGR`.
+- `[lens] lateral_ca_frac = [red, blue]` in the camera file: the red and blue images'
+  shift against green at the corner as a fraction of the half diagonal, applied in the
+  scene stage by scaling the red and blue planes about the optical axis through a
+  six-tap Lanczos window, sharp at sub-pixel shifts and the same fraction at every
+  sensor size. The A520's figure is unmeasured (Imaging Resource saw only very faint
+  colour in the wide-angle corners), so the camera keeps 0, PROVISIONAL, and no golden
+  changes.
+- `[bend.optics] lateral_ca_frac` (replacing the camera's, a missing or swapped
+  element) and `decentre_frac = [x, y]` (the optical axis off the frame's centre in
+  half widths and heights): the fringes widen towards the far side and the vignetting
+  centres on the axis. The near infrared takes red's magnification. A preset that
+  bends only the lens sets `ir_cut_pulled_frac = 0`, since the section's default
+  removes the filter.
+- CCD defects in `[bend.sensor]`, per megapixel of the native sensor:
+  `dead_columns_per_mpix` (a blocked vertical register, dark from the defect to the
+  edge away from the readout), `hot_columns_per_mpix` (a leaking register site, bright
+  over the same rows, following the temperature), `trap_columns_per_mpix` with
+  `trap_capacity_e` (a trap that takes up to its capacity of every packet and releases
+  it slowly: dark in the shadows, trails behind highlights) and
+  `dead_clusters_per_mpix`, `hot_clusters_per_mpix` (a few adjacent photosites dead or
+  hot). The defects are hashed from the camera's `unit_seed` on the native sensor and
+  drawn at the same fractions of the frame, one photosite or column wide, at every
+  sensor size, so a 300 px render shows the native render's defects; they stay columns
+  in the movie readout.
+- Tests: `jpeg_quality`, `cfa_phase`, `lens`, `defects` and `stage22_plumbing` in
+  `vcb_core`, a CLI test of `--jpeg`; bench cases for each model.
+
+#### Changed
+
+- Nothing for existing presets: every new setting is inert by default, and all
+  goldens keep their bytes.
 
 ### Stage 22p
 

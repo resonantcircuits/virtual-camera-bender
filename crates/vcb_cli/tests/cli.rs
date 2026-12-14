@@ -64,6 +64,47 @@ fn render_writes_the_upright_input_size() {
 }
 
 #[test]
+fn render_writes_the_jpeg_quality_it_is_told_and_names_the_tables_otherwise() {
+    let render = |name: &str, jpeg: Option<&str>| {
+        let output = scratch(name);
+        let _ = std::fs::remove_file(&output);
+        let mut args = vec![
+            "render",
+            "samples/sample-01.jpg",
+            path_arg(&output),
+            "--preset",
+            "presets/a520-clean.toml",
+            "--long-edge",
+            "240",
+        ];
+        args.extend(jpeg.iter().flat_map(|jpeg| ["--jpeg", *jpeg]));
+        let run = command(&args).output().unwrap();
+        assert!(run.status.success(), "stderr: {}", text(&run.stderr));
+        vcb_io::read_image(&output).unwrap().to_srgb8()
+    };
+    let own = render("sample-jpeg-own.png", None);
+    let superfine = render("sample-jpeg-superfine.png", Some("superfine"));
+    let normal = render("sample-jpeg-normal.png", Some("normal"));
+    assert_eq!(own, superfine, "the still's own quality is superfine");
+    assert_ne!(normal, superfine);
+
+    let refused = vcb(&[
+        "render",
+        "samples/sample-01.jpg",
+        path_arg(&scratch("never-jpeg.png")),
+        "--preset",
+        "presets/a520-clean.toml",
+        "--jpeg",
+        "extra-fine",
+    ]);
+    assert!(!refused.status.success());
+    let stderr = text(&refused.stderr);
+    for name in ["superfine", "fine", "normal"] {
+        assert!(stderr.contains(name), "{stderr}");
+    }
+}
+
+#[test]
 fn render_limits_the_long_edge_and_keeps_the_aspect() {
     let output = scratch("sample-long-edge.png");
     let _ = std::fs::remove_file(&output);
