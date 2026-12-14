@@ -11,7 +11,7 @@ use rayon::slice::ParallelSliceMut;
 use super::Vignette;
 use crate::plane::Plane;
 use crate::preset::OpticsBend;
-use crate::{Camera, Scene};
+use crate::{Camera, Scene, math};
 
 /// Green excess `(g - max(r, 1.5 b)) / g` at which a pixel counts fully as foliage.
 ///
@@ -110,7 +110,7 @@ impl Optics {
             0.0
         } else {
             // The part of the pupil's disc on the filter's side of the edge.
-            let blocked = 0.5 + s.mul_add((1.0 - s * s).sqrt(), s.asin()) / PI;
+            let blocked = 0.5 + s.mul_add((1.0 - s * s).sqrt(), math::asin(s)) / PI;
             (1.0 - blocked) as f32
         }
     }
@@ -195,7 +195,7 @@ fn gaussian_kernel(sigma: f32, kernel: &mut Vec<f32>) {
     let radius = (KERNEL_SIGMAS * sigma).ceil().max(1.0) as usize;
     let scale = -0.5 / (sigma * sigma);
     kernel.clear();
-    kernel.extend((0..=radius).map(|k| (scale * (k * k) as f32).exp()));
+    kernel.extend((0..=radius).map(|k| math::exp(scale * (k * k) as f32)));
     let total = kernel[0] + 2.0 * kernel[1..].iter().sum::<f32>();
     for weight in kernel.iter_mut() {
         *weight /= total;

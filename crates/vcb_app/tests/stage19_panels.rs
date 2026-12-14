@@ -16,6 +16,7 @@ use vcb_app::panels::strip::Stage;
 use vcb_app::panels::{PanelId, Panels};
 use vcb_app::presets;
 use vcb_app::render::{Job, Renderer};
+use vcb_core::math;
 use vcb_core::preset::{
     AddressFault, DataFault, Edge, FaultKind, LeakBend, MemoryBend, RailBend, Resolution,
     SerialBend,
@@ -623,7 +624,7 @@ fn the_retention_readout_follows_the_log_normal_law() {
     );
     let refresh_s = m.refresh_ms * 1e-3;
     let at_refresh =
-        m.reference_temp_c + m.retention_halving_c * (m.retention_s / refresh_s).log2();
+        m.reference_temp_c + m.retention_halving_c * math::log2(m.retention_s / refresh_s);
     assert!(
         close(memory::weak_fraction(m, at_refresh), 0.5, 1e-6),
         "half the cells leak where the median reaches the refresh period"
@@ -696,7 +697,7 @@ fn the_serial_readout_counts_the_bits_and_the_corrupted_writes() {
     );
 
     let default = SerialBend::default();
-    let expected = 7.0 * (1.0 - (1.0 - default.bit_error).powi(8 + i32::from(data_bits)));
+    let expected = 7.0 * (1.0 - math::powi(1.0 - default.bit_error, 8 + i32::from(data_bits)));
     assert!(close(afe::corrupted_writes(&camera, &default), expected));
     assert!(close(
         afe::corrupted_writes(&camera, &SerialBend { bit_error: 1.0 }),
@@ -754,7 +755,7 @@ fn the_leak_readout_and_knobs_follow_the_edge() {
         sensor::leak_readout(&camera, &veil)
     );
     assert!(
-        (sensor::far_edge_share(&veil) - (-0.5f64).exp()).abs() < 1e-12,
+        (sensor::far_edge_share(&veil) - math::exp(-0.5f64)).abs() < 1e-12,
         "a veil keeps most of its light across the frame"
     );
     assert_eq!(

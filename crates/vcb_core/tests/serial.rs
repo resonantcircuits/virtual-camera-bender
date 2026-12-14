@@ -6,6 +6,7 @@ use vcb_core::afe::{
     self, CLAMP_ADDRESS, CONTROL_ADDRESS, OUTPUT_DISABLE, POWER_DOWN, PXGA_ADDRESSES, REGISTERS,
     VGA_ADDRESS,
 };
+use vcb_core::math;
 use vcb_core::preset::{Mode, Resolution, SerialBend};
 use vcb_core::readout::Direction;
 use vcb_core::{Camera, Frame, Preset, Reconfigured, Scene, Simulator, Timing};
@@ -187,7 +188,7 @@ fn gain_db(clean: &[u16], bent: &[u16], expected_db: f64) -> (f64, usize) {
     let camera = camera();
     let black = f64::from(camera.adc.black_level);
     let top = f64::from(camera.max_code());
-    let expected = 10f64.powf(expected_db / 20.0);
+    let expected = math::powf(10f64, expected_db / 20.0);
     let (mut clean_sum, mut bent_sum, mut measured) = (0.0, 0.0, 0);
     for (&clean, &bent) in clean.iter().zip(bent) {
         let raised = (f64::from(clean) - black) * expected;
@@ -202,7 +203,7 @@ fn gain_db(clean: &[u16], bent: &[u16], expected_db: f64) -> (f64, usize) {
             );
         }
     }
-    (20.0 * (bent_sum / clean_sum).log10(), measured)
+    (20.0 * math::log10(bent_sum / clean_sum), measured)
 }
 
 #[test]

@@ -36,7 +36,7 @@
 
 use eframe::egui::Ui;
 use vcb_core::preset::{Edge, LeakBend, Mode, SensorBend, SensorOverride};
-use vcb_core::{Camera, Preset, Timing};
+use vcb_core::{Camera, Preset, Timing, math};
 
 use crate::panels::{self, Edit, Knob, Scale};
 use crate::theme;
@@ -213,7 +213,7 @@ pub fn show(ui: &mut Ui, preset: &mut Preset, camera: &Camera) -> Edit {
         ui,
         &format!(
             "{:+.2} stops of light against the nominal {:.2} ms; auto-exposure may take back up to two.",
-            (exposure / nominal).log2(),
+            math::log2(exposure / nominal),
             nominal * 1e3
         ),
     );
@@ -331,7 +331,7 @@ impl SensorBendPanel {
 pub fn dark_multiple(camera: &Camera, bend: &SensorBend) -> f64 {
     let sensor = &camera.sensor;
     let temperature_c = bend.temperature_c.unwrap_or(sensor.reference_temp_c);
-    ((temperature_c - sensor.reference_temp_c) / sensor.dark_doubling_c).exp2()
+    math::exp2((temperature_c - sensor.reference_temp_c) / sensor.dark_doubling_c)
 }
 
 /// The full well and the overflow drain's share of its capacity at `bend`'s substrate bias.
@@ -496,7 +496,7 @@ pub fn opposite(edge: Edge) -> Edge {
 /// The share of the leak's brightness at the opening left at the far edge, `e^(-1 / spread_frac)`.
 #[must_use]
 pub fn far_edge_share(bend: &LeakBend) -> f64 {
-    (-1.0 / bend.spread_frac).exp()
+    math::exp(-1.0 / bend.spread_frac)
 }
 
 /// The readout under the leak's knobs: the brightness at the opening, the glow's reach, the far edge.

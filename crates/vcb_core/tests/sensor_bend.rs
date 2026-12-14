@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use vcb_core::math;
 use vcb_core::preset::{Mode, Resolution, SensorBend, SensorOverride};
 use vcb_core::readout::{self, Direction};
 use vcb_core::sensor::{self, Charge};
@@ -127,7 +128,7 @@ fn mean(charge: &Charge, xs: Range<u32>, ys: Range<u32>) -> f64 {
 
 /// Arrhenius factor of the camera's dark current at `temperature_c`, from its doubling rule.
 fn arrhenius(camera: &Camera, temperature_c: f64) -> f64 {
-    ((temperature_c - camera.sensor.reference_temp_c) / camera.sensor.dark_doubling_c).exp2()
+    math::exp2((temperature_c - camera.sensor.reference_temp_c) / camera.sensor.dark_doubling_c)
 }
 
 #[test]
@@ -281,7 +282,7 @@ fn the_amplifier_glows_from_the_readout_s_first_corner() {
     let black = Scene::new(width, height);
     // Hot enough for about 2000 e of glow at the corner in 2 s.
     let temperature_c = camera.sensor.reference_temp_c
-        + camera.sensor.dark_doubling_c * (1.0 + 1000.0 / glow_e_per_s).log2();
+        + camera.sensor.dark_doubling_c * math::log2(1.0 + 1000.0 / glow_e_per_s);
     let k = arrhenius(&camera, temperature_c);
     let patch = 4;
     let (left, right) = (0..patch, width - patch..width);
@@ -578,7 +579,11 @@ fn a_hot_sensor_reads_out_noisier_by_the_read_noise_scale() {
             .collect();
         let count = differences.len() as f64;
         let mean = differences.iter().sum::<f64>() / count;
-        let variance = differences.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / count;
+        let variance = differences
+            .iter()
+            .map(|d| math::powi(d - mean, 2))
+            .sum::<f64>()
+            / count;
         (variance / 2.0).sqrt()
     };
     let (cool, hot) = (noise(None), noise(Some(hot_c)));
@@ -721,7 +726,7 @@ fn heating_the_running_camera_keeps_its_state_and_shows_in_the_next_frame() {
     // Hot enough for about 2000 e of glow at the corner over that exposure.
     let temperature_c = camera.sensor.reference_temp_c
         + camera.sensor.dark_doubling_c
-            * (1.0 + 2000.0 / (camera.sensor.amp_glow_e_per_s * exposure_s)).log2();
+            * math::log2(1.0 + 2000.0 / (camera.sensor.amp_glow_e_per_s * exposure_s));
     for mode in [Mode::Still, Mode::Movie] {
         let cool = exposed(clean(mode), exposure_s);
         let mut heated = build(camera.clone(), cool.clone());

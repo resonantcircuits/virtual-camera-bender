@@ -5,6 +5,36 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Stage 22p
+
+The same bytes on every platform.
+
+#### Changed
+
+- Every transcendental function in the simulator, the CLI and the app's panels comes
+  from the new `vcb_core::math` module, thin functions over the pure-Rust `libm` crate
+  (0.2.16). The `f32` and `f64` methods it replaces call the platform's maths library,
+  whose last bit differs between Linux, macOS and Windows, so a render could differ by
+  a level between them. `clippy.toml` disallows every float method of unspecified
+  precision, with a reason that points at the module, so the lint gate catches a new
+  call. `math::powi` multiplies in a documented order. The app's icon and viewport zoom
+  keep the platform's maths, since they reach only the screen.
+- The Gaussian noise draws take their cosine from `math::cos_turns`, an exact
+  reduction of the 24-bit uniform's turn and short polynomials, within one unit in the
+  last place. Whole frames take the same time as before; the sensor stage is about
+  4 % faster.
+- Two goldens change by a level or two in one JPEG block each: `a520-hot-board`, whose
+  old hash held only on Linux, in 38 pixels of one 8 by 8 block, and
+  `a520-ground-loop`, where one developed pixel moves by a level and the JPEG round
+  trip spreads it over 78 pixels of one 16 by 8 block, two of them by two levels. The
+  other 30 goldens keep their bytes.
+
+#### Added
+
+- Tests that pin results of `vcb_core::math` and a few Gaussian draws to exact bits,
+  that a render on one thread gives the golden bytes, and that `vcb render`
+  reproduces two golden frames through the files in the profile the tests run in.
+
 ### Stage 22
 
 The previews' look in a full render: a small virtual sensor on demand.

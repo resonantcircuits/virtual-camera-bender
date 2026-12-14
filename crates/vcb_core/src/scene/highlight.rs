@@ -38,7 +38,7 @@
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 
-use crate::{Scene, srgb};
+use crate::{Scene, math, srgb};
 
 /// Cells of the neighbourhood grid along each axis.
 ///
@@ -183,7 +183,7 @@ fn neighbourhood(scene: &Scene, start: f32, clip: f32) -> Grid {
 /// soon as the frame holds one unclipped highlight.
 fn spread(grid: &Grid) -> Grid {
     let weights: [f64; GRID] =
-        std::array::from_fn(|d| (-((d * d) as f64) / (2.0 * SPREAD_CELLS * SPREAD_CELLS)).exp());
+        std::array::from_fn(|d| math::exp(-((d * d) as f64) / (2.0 * SPREAD_CELLS * SPREAD_CELLS)));
     let mut across: Grid = [[0.0; 4]; GRID * GRID];
     for y in 0..GRID {
         for x in 0..GRID {

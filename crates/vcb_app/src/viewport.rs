@@ -8,6 +8,10 @@
 //! Zoom is in points per content pixel; "1:1" maps one content pixel to one physical
 //! screen pixel.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the zoom only moves the picture on screen, never a preset or a render"
+)]
 use std::fmt::{self, Debug, Formatter};
 
 use eframe::egui::{

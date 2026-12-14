@@ -89,6 +89,7 @@
 use std::f64::consts::TAU;
 use std::fmt::{self, Debug, Formatter};
 
+use crate::math;
 use crate::noise::{self, Pcg32};
 use crate::preset::RailBend;
 use crate::readout::Layout;
@@ -420,7 +421,7 @@ impl Supply {
                 amplitude_v: bend.ripple_mv * 1e-3 / omega_tau.mul_add(omega_tau, 1.0).sqrt(),
                 freq_hz: bend.ripple_hz,
                 start_phase: state.ripple_phase,
-                lag_rad: omega_tau.atan(),
+                lag_rad: math::atan(omega_tau),
             }
         });
         Self {
@@ -449,7 +450,7 @@ impl Supply {
     /// Advances the rail exactly from `from_s` to `to_s` under a constant added load.
     fn relax(&mut self, from_s: f64, to_s: f64, load_ma: f64) {
         let settled_v = -self.source_ohm * load_ma * 1e-3;
-        let decay = (-(to_s - from_s) / self.tau_s).exp();
+        let decay = math::exp(-(to_s - from_s) / self.tau_s);
         let (from_v, to_v) = self
             .ripple
             .as_ref()
@@ -476,7 +477,7 @@ impl Ripple {
     /// Returns the ripple on the rail at `t_s` into the frame, in volts.
     fn at(&self, t_s: f64) -> f64 {
         let cycles = self.freq_hz.mul_add(t_s, self.start_phase).fract();
-        self.amplitude_v * TAU.mul_add(cycles, -self.lag_rad).sin()
+        self.amplitude_v * math::sin(TAU.mul_add(cycles, -self.lag_rad))
     }
 }
 
@@ -519,7 +520,7 @@ impl Spikes {
     fn interval(&mut self) -> f64 {
         if self.rate_hz > 0.0 {
             let u = (f64::from(self.rng.next_u32()) + 0.5) * ONE_OVER_2_32;
-            -u.ln() / self.rate_hz
+            -math::ln(u) / self.rate_hz
         } else {
             f64::INFINITY
         }

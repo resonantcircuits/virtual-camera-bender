@@ -72,7 +72,7 @@ use crate::preset::Mode;
 use crate::resample::{self, Rect, Turn};
 use crate::sensor::{self, Cfa};
 use crate::validate::positive;
-use crate::{Camera, Error, Frame, Preset, Scene, Timing, colour};
+use crate::{Camera, Error, Frame, Preset, Scene, Timing, colour, math};
 
 #[doc(inline)]
 pub use tone::Tone;
@@ -138,14 +138,14 @@ impl Servo {
     #[must_use]
     pub fn new(tau_s: f64, frame_period_s: f64) -> Self {
         Self {
-            step: (1.0 - (-frame_period_s / tau_s).exp()) as f32,
+            step: (1.0 - math::exp(-frame_period_s / tau_s)) as f32,
         }
     }
 
     /// Returns `value` moved towards `goal` by one frame's step, in stops.
     #[must_use]
     pub fn toward(self, value: f32, goal: f32) -> f32 {
-        value * (goal / value).powf(self.step)
+        value * math::powf(goal / value, self.step)
     }
 }
 
@@ -346,7 +346,7 @@ impl Params {
             * sensor.full_well_e
             * sensor.conv_gain_uv_per_e
             * 1e-6
-            * 10f64.powf(camera.afe.pga_gain_db / 20.0);
+            * math::powf(10f64, camera.afe.pga_gain_db / 20.0);
         let white_code = white_volts / camera.adc.full_scale_v * f64::from(camera.max_code())
             / f64::from(1u32 << camera.adc.dsp_lsb);
         if !(white_code.is_finite() && white_code >= 1.0) {
@@ -561,7 +561,7 @@ pub fn clamp_black(params: &Params, codes: &Codes, rail: &Rail, out: &mut Raw) {
         out.black[layout.image_row(line) as usize] = mean as f32;
     }
     // The clamp loop runs in readout order, its estimate held within its range.
-    let alpha = 1.0 - (-1.0 / CLAMP_TAU_LINES).exp();
+    let alpha = 1.0 - math::exp(-1.0 / CLAMP_TAU_LINES);
     let (low, high) = (
         params.black_code - params.clamp_range,
         params.black_code + params.clamp_range,

@@ -30,7 +30,7 @@
 use eframe::egui::Ui;
 use vcb_core::afe::{GainMod, Inject, Wave};
 use vcb_core::preset::{AfeBend, ResetBend, SerialBend};
-use vcb_core::{Camera, Preset, Timing};
+use vcb_core::{Camera, Preset, Timing, math};
 
 use crate::panels::{self, Edit, Knob, Scale};
 
@@ -557,14 +557,17 @@ pub fn serial_bits_per_frame(camera: &Camera) -> u32 {
 /// `p` is the bend's `bit_error` and `n` the camera's `serial_data_bits`.
 #[must_use]
 pub fn corrupted_writes(camera: &Camera, bend: &SerialBend) -> f64 {
-    let clean = (1.0 - bend.bit_error).powf(f64::from(write_bits(camera)));
+    let clean = math::powf(1.0 - bend.bit_error, f64::from(write_bits(camera)));
     f64::from(SERIAL_WRITES) * (1.0 - clean)
 }
 
 /// The share of frames whose writes take at least one bit in error, `1 - (1 - p)^bits`.
 #[must_use]
 pub fn corrupted_frames(camera: &Camera, bend: &SerialBend) -> f64 {
-    1.0 - (1.0 - bend.bit_error).powf(f64::from(serial_bits_per_frame(camera)))
+    1.0 - math::powf(
+        1.0 - bend.bit_error,
+        f64::from(serial_bits_per_frame(camera)),
+    )
 }
 
 /// The readout under the bit-error knob: the bits sent a frame and how many writes they corrupt.

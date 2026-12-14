@@ -105,6 +105,24 @@ for what they are (`cte`, `antibloom_ratio`), never `amount` or `strength`.
 Magic numbers are named constants with a doc comment stating why the value was chosen
 and what depends on it (M-DOCUMENTED-MAGIC). A physics constant also cites its source.
 
+## Floating-point determinism (project specific)
+
+The same input, preset, seed and frame index give the same bytes on Linux, macOS and
+Windows, in debug and release builds. Transcendental maths therefore comes only from
+`vcb_core::math` (`math::exp(x)`, `math::powf(10.0, db / 20.0)`), which computes in
+the pure-Rust `libm` crate. The `f32` and `f64` methods `exp`, `ln`, `powf`, `sin`,
+`cos`, `atan2`, `hypot` and the rest call the platform's maths library, whose last bit
+differs between glibc, Apple's libm and the Microsoft C runtime, and `powi` multiplies
+in an unspecified order; one such bit can move an output level. `clippy.toml` disallows every float method whose
+precision Rust leaves unspecified, so the lint gate catches a new call; a function the
+module lacks is added there, backed by `libm`. The exactly rounded operations (`+ - * /`,
+`sqrt`, `mul_add`, `abs`, `floor`, `round`, `rem_euclid`) stay on the float types. A
+value that reaches only the screen, such as the app icon's pixels, may keep the
+platform's maths behind a module-level
+`#[expect(clippy::disallowed_methods, reason = "...")]`. Tests compute their expected
+values through the module as well. Parallel passes keep their float reductions per
+row and combine rows in a fixed order, so the thread count changes no byte.
+
 ## Documentation (M-MODULE-DOCS, M-CANONICAL-DOCS, M-FIRST-DOC-SENTENCE, M-DOC-INLINE)
 
 - Every public module has `//!` docs: what it contains, when to use it, the physical

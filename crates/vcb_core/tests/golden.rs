@@ -20,8 +20,9 @@
 //! asserting and print every file they wrote. Review the PNGs before committing them.
 //!
 //! A render is deterministic for a given scene, camera, preset and seed, whatever the
-//! thread count. The hashes hold for the platform that wrote them: a math library that
-//! rounds `exp`, `ln` or `powf` differently in the last place can change a byte.
+//! thread count, the build profile and the platform: every transcendental function
+//! comes from `vcb_core::math`, which rounds the same on Linux, macOS and Windows, so
+//! the hashes hold on all three.
 
 #![cfg(feature = "serde")]
 
@@ -184,6 +185,35 @@ fn check(name: &str) {
             actual.display(),
             png_path.display()
         );
+    }
+}
+
+/// A render on one thread gives the golden bytes of the render on the full pool.
+///
+/// The parallel passes (the scene's resampling and blurs, the exposure, the
+/// development) reduce their rows in a fixed order, so the thread count never changes
+/// a byte. The presets cover the scene's auto-exposure, the optics' blur, the hot
+/// sensor's glow and the leak's smear.
+#[test]
+fn one_thread_renders_the_golden_frames() {
+    if std::env::var_os(UPDATE).is_some_and(|value| value == "1") {
+        return;
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    for name in [
+        "a520-clean",
+        "a520-full-spectrum",
+        "a520-heat-gun",
+        "a520-hot-board",
+        "a520-light-leak",
+    ] {
+        let frame = pool.install(|| render(name));
+        let hash = format!("{:016x}", fnv1a(frame.rgb()));
+        let golden = std::fs::read_to_string(golden_dir().join(format!("{name}.hash"))).unwrap();
+        assert_eq!(hash, golden.trim(), "{name} on one thread");
     }
 }
 

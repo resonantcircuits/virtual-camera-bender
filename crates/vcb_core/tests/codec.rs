@@ -3,6 +3,7 @@
 #![cfg(feature = "serde")]
 
 use vcb_core::codec::{self, ChromaUp, Params, Quality, QuantTables, State, Subsampling};
+use vcb_core::math;
 use vcb_core::{Camera, Frame};
 
 fn camera() -> Camera {
@@ -35,7 +36,7 @@ fn encode(params: &Params, frame: &Frame) -> Frame {
 
 /// A deterministic pseudo-random value in `[0, 1)` for a pixel and a channel.
 fn hash(x: u32, y: u32, k: u32) -> f64 {
-    let v = (f64::from(x) * 12.9898 + f64::from(y) * 78.233 + f64::from(k) * 37.719).sin();
+    let v = math::sin(f64::from(x) * 12.9898 + f64::from(y) * 78.233 + f64::from(k) * 37.719);
     (v * 43_758.545).fract().abs()
 }
 
@@ -53,7 +54,7 @@ fn frame(width: u32, height: u32, f: impl Fn(u32, u32) -> [f64; 3]) -> Frame {
 /// Mid-grey texture with photo-like pixel-scale detail in every channel.
 fn texture(width: u32, height: u32) -> Frame {
     frame(width, height, |x, y| {
-        let base = 128.0 + 40.0 * (0.21 * f64::from(x)).sin() * (0.17 * f64::from(y)).cos();
+        let base = 128.0 + 40.0 * math::sin(0.21 * f64::from(x)) * math::cos(0.17 * f64::from(y));
         [0, 1, 2].map(|k| base + 24.0 * (hash(x, y, k) - 0.5))
     })
 }
@@ -80,7 +81,7 @@ fn chroma(frame: &Frame, column: u32, row: u32) -> (f64, f64) {
 fn high_frequency_energy(frame: &Frame) -> f64 {
     let basis = |k: usize, n: usize| {
         let c = if k == 0 { (0.125f64).sqrt() } else { 0.5 };
-        c * ((2 * n + 1) as f64 * k as f64 * std::f64::consts::PI / 16.0).cos()
+        c * math::cos((2 * n + 1) as f64 * k as f64 * std::f64::consts::PI / 16.0)
     };
     let luma = |x: u32, y: u32| {
         let [r, g, b] = frame.pixel(x, y).map(f64::from);

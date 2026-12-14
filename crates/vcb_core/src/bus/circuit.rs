@@ -73,6 +73,7 @@ use std::fmt::{self, Debug, Formatter};
 
 use crate::Error;
 use crate::bus::{Function, PotNode, Target};
+use crate::math;
 
 /// Logical node of the circuit ground, the reference of every voltage.
 const GND: usize = 0;
@@ -539,7 +540,7 @@ impl Slow {
         let residual = |n: u64| -> f64 {
             weights
                 .iter()
-                .map(|&(retention, weight)| weight * retention.powf(n as f64))
+                .map(|&(retention, weight)| weight * math::powf(retention, n as f64))
                 .sum()
         };
         let settle = if residual(MAX_SETTLE) >= FAST_TOLERANCE {
@@ -621,9 +622,9 @@ fn jacobi(mut matrix: Vec<f64>, m: usize) -> (Vec<f64>, Vec<f64>) {
     for _ in 0..JACOBI_SWEEPS {
         let off: f64 = (0..m)
             .flat_map(|p| (p + 1..m).map(move |q| (p, q)))
-            .map(|(p, q)| matrix[p * m + q].powi(2))
+            .map(|(p, q)| math::powi(matrix[p * m + q], 2))
             .sum();
-        let diagonal: f64 = (0..m).map(|k| matrix[k * m + k].powi(2)).sum();
+        let diagonal: f64 = (0..m).map(|k| math::powi(matrix[k * m + k], 2)).sum();
         if off <= f64::EPSILON * f64::EPSILON * diagonal {
             break;
         }
@@ -716,7 +717,7 @@ impl Exact {
             // Rounding can leave the eigenvalue of a very stiff mode a hair below zero.
             check_retention(lambda.max(0.0))?;
             retentions.push(if lambda > 0.0 {
-                (1.0 - 1.0 / lambda).exp()
+                math::exp(1.0 - 1.0 / lambda)
             } else {
                 0.0
             });
@@ -1438,7 +1439,7 @@ impl Network {
         for k in 0..m {
             along += slow.left[k] * (z[k] - fixed[k]);
         }
-        let decay = along * slow.retention.powf(steps as f64);
+        let decay = along * math::powf(slow.retention, steps as f64);
         for k in 0..m {
             z[k] = fixed[k] + decay * slow.right[k];
         }
@@ -1474,7 +1475,7 @@ impl Network {
         // F at the j-th coming sub-step is `settled + (next - settled) b^(j - 1)`; it
         // stays on the far side of `bound` while `b^(j - 1)` is at least `ratio`.
         let ratio = (bound - settled) / (next - settled);
-        let steps = (ratio.ln() / retention.ln()).floor() + 1.0;
+        let steps = (math::ln(ratio) / math::ln(retention)).floor() + 1.0;
         if steps.is_finite() {
             steps.max(0.0) as u64
         } else {

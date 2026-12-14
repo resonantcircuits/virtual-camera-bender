@@ -37,6 +37,8 @@
 //! assert_eq!(Pcg32::new(seed, 0).next_u32(), first);
 //! ```
 
+use crate::math;
+
 /// Increment of the `SplitMix64` sequence, `2^64 / phi`, decorrelating absorbed words.
 const GOLDEN_GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
 
@@ -97,7 +99,7 @@ pub fn gauss(x: u32, y: u32, salt: u32, seed: u64) -> f32 {
 
 /// Maps `u1` in `(0, 1]` and `u2` in `[0, 1)` to one standard normal value.
 fn box_muller(u1: f32, u2: f32) -> f32 {
-    (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
+    (-2.0 * math::ln(u1)).sqrt() * math::cos_turns(u2)
 }
 
 /// Hashes a stage name into a salt at compile time (32-bit FNV-1a).

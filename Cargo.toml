@@ -20,6 +20,7 @@ divan = "0.1.21"
 eframe = { version = "0.37.0", default-features = false }
 image = { version = "0.25.10", default-features = false }
 kamadak-exif = "0.6.1"
+libm = { version = "0.2.16", default-features = false }
 mimalloc = "0.1.52"
 rayon = "1.12.0"
 rfd = { version = "0.17.2", default-features = false }

@@ -6,6 +6,10 @@
 //! `examples/icon.rs` writes the PNG set from which `scripts/bundle-macos.sh` builds
 //! the app bundle's `.icns` file. Colours come from [`theme`].
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the icon's pixels only reach the screen and the bundle's icon files, never a preset or a render"
+)]
 use eframe::egui::{Color32, IconData};
 
 use crate::theme;

@@ -13,7 +13,7 @@
 use eframe::egui::Ui;
 use vcb_core::camera::Power;
 use vcb_core::preset::RailBend;
-use vcb_core::{Camera, Preset};
+use vcb_core::{Camera, Preset, math};
 
 use crate::panels::{self, Edit, Knob, PanelId};
 
@@ -196,12 +196,12 @@ pub fn sag(power: &Power, bend: &RailBend) -> Sag {
     let tau_s = ohm * power.decoupling_uf * 1e-6;
     let steady_v = power.rail_v - ohm * bend.load_ma * 1e-3;
     let spike_v = if bend.spike_hz > 0.0 {
-        ohm * bend.spike_ma * 1e-3 * (1.0 - (-bend.spike_ms * 1e-3 / tau_s).exp())
+        ohm * bend.spike_ma * 1e-3 * (1.0 - math::exp(-bend.spike_ms * 1e-3 / tau_s))
     } else {
         0.0
     };
     let omega_tau = 2.0 * std::f64::consts::PI * bend.ripple_hz * tau_s;
-    let ripple_v = bend.ripple_mv * 1e-3 / omega_tau.hypot(1.0);
+    let ripple_v = bend.ripple_mv * 1e-3 / math::hypot(omega_tau, 1.0);
     Sag {
         steady_v: steady_v.max(0.0),
         lowest_v: (steady_v - spike_v - ripple_v).max(0.0),

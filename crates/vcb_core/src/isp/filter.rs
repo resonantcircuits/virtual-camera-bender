@@ -3,6 +3,7 @@
 use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use rayon::slice::{ParallelSlice, ParallelSliceMut};
 
+use crate::math;
 use crate::plane::Plane;
 
 /// Kernel half-width in standard deviations; the tails beyond hold 0.3 % of the weight.
@@ -16,7 +17,7 @@ pub(super) fn gaussian_kernel(sigma: f32, kernel: &mut Vec<f32>) {
     let radius = (KERNEL_SIGMAS * sigma).ceil().max(1.0) as usize;
     let scale = -0.5 / (sigma * sigma);
     kernel.clear();
-    kernel.extend((0..=radius).map(|k| (scale * (k * k) as f32).exp()));
+    kernel.extend((0..=radius).map(|k| math::exp(scale * (k * k) as f32)));
     let total = kernel[0] + 2.0 * kernel[1..].iter().sum::<f32>();
     for weight in kernel.iter_mut() {
         *weight /= total;

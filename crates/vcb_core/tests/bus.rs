@@ -5,6 +5,7 @@
 use vcb_core::adc::{self, Codes};
 use vcb_core::afe::{self, Analog};
 use vcb_core::bus::{self, Function, PotNode, Target};
+use vcb_core::math;
 use vcb_core::noise;
 use vcb_core::power::Rail;
 use vcb_core::preset::{BusBend, Resolution};
@@ -708,7 +709,7 @@ fn invert_drives_the_complement_of_the_high_passed_source_mix() {
     let pixel = t.pixel_period_s;
     let latch = camera.adc.latch_phase * pixel;
     let level = |code: u16| camera.adc.v_oh * f64::from(mix(code, sources)) / count;
-    let advance = |cap: f64, s: f64, seconds: f64| s + (cap - s) * (-seconds / tau).exp();
+    let advance = |cap: f64, s: f64, seconds: f64| s + (cap - s) * math::exp(-seconds / tau);
     let dark = level(camera.adc.black_level);
 
     let line_len = t.ob_cols as usize + t.cols as usize;
@@ -953,7 +954,7 @@ fn rise_time(camera: &Camera, preset: &Preset, t: &Timing, bit: u8) -> f64 {
         probes[start - 1].pin_v[usize::from(bit)],
         probes.last().unwrap().pin_v[usize::from(bit)],
     );
-    let target = low + (settled - low) * (1.0 - (-1.0f64).exp());
+    let target = low + (settled - low) * (1.0 - math::exp(-1.0f64));
     let after = probes[start..]
         .iter()
         .position(|p| p.pin_v[usize::from(bit)] >= target)

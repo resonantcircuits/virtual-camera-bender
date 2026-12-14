@@ -1,6 +1,6 @@
 //! The tone curve: contrast about middle grey, a black toe and a highlight shoulder.
 
-use crate::srgb;
+use crate::{math, srgb};
 
 /// Linear-light middle grey, the pivot of the contrast: 18 % reflectance.
 const MIDDLE_GREY: f32 = 0.18;
@@ -77,7 +77,7 @@ impl Tone {
         if (self.contrast - 1.0).abs() <= f32::EPSILON {
             x
         } else {
-            MIDDLE_GREY * (x / MIDDLE_GREY).powf(self.contrast)
+            MIDDLE_GREY * math::powf(x / MIDDLE_GREY, self.contrast)
         }
     }
 
@@ -85,7 +85,7 @@ impl Tone {
         if self.toe <= 0.0 {
             u
         } else {
-            u * (1.0 - (-u / self.toe).exp())
+            u * (1.0 - math::exp(-u / self.toe))
         }
     }
 

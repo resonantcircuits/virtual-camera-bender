@@ -3,6 +3,7 @@
 #![cfg(all(feature = "serde", feature = "test-util"))]
 
 use vcb_core::isp::{AeMode, WbMode};
+use vcb_core::math;
 use vcb_core::preset::{IspOverride, Resolution};
 use vcb_core::{Camera, Frame, Preset, Scene, Simulator};
 
@@ -102,7 +103,7 @@ fn the_exposure_follows_a_step_in_brightness_with_its_time_constant() {
     for _ in 0..120 {
         sim.frame(&dark, index);
         index += 1;
-        stops.push((sim.exposure_scale() / before).log2());
+        stops.push(math::log2(sim.exposure_scale() / before));
     }
     let after = *stops.last().unwrap();
     assert!(
@@ -118,12 +119,12 @@ fn the_exposure_follows_a_step_in_brightness_with_its_time_constant() {
     );
     let at_tau = stops[10] / after;
     assert!(
-        (at_tau - (1.0 - (-1.0f32).exp())).abs() < 0.02,
+        (at_tau - (1.0 - math::exp(-1.0f32))).abs() < 0.02,
         "{at_tau} of the step after one time constant"
     );
-    let step = 1.0 - (-period / (10.0 * period)).exp() as f32;
+    let step = 1.0 - math::exp(-period / (10.0 * period)) as f32;
     for (k, &measured) in (0i32..).zip(stops.iter().take(40)) {
-        let expected = 1.0 - (1.0 - step).powi(k);
+        let expected = 1.0 - math::powi(1.0 - step, k);
         assert!(
             (measured / after - expected).abs() < 0.02,
             "frame {k}: {measured} stops, expected {expected} of the step"

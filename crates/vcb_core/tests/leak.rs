@@ -9,6 +9,7 @@ use std::f64::consts::E;
 use std::ops::Range;
 
 use vcb_core::isp::AeMode;
+use vcb_core::math;
 use vcb_core::preset::{Edge, IspOverride, LeakBend, Mode, Resolution, SensorOverride};
 use vcb_core::sensor::{self, Ae, Charge};
 use vcb_core::{Camera, Frame, Preset, Reconfigured, Scene, Simulator, Timing};
@@ -165,7 +166,7 @@ fn decode(code: f64) -> f64 {
     if v <= 0.040_45 {
         v / 12.92
     } else {
-        ((v + 0.055) / 1.055).powf(2.4)
+        math::powf((v + 0.055) / 1.055, 2.4)
     }
 }
 
@@ -207,7 +208,7 @@ fn a_leak_from_the_left_is_brightest_in_column_0_and_falls_by_1_over_e_at_its_sp
         .map(|&y| f64::from(charge.plane().get(0, y)))
         .sum::<f64>()
         / odd_rows.len() as f64;
-    let expected = radiance * f64::from(params.white_e()) * (-0.5 / spread_px).exp();
+    let expected = radiance * f64::from(params.white_e()) * math::exp(-0.5 / spread_px);
     assert!(
         (column_0_green / expected - 1.0).abs() < 0.01,
         "column 0's green holds {column_0_green:.0} e, reference white's share {expected:.0} e"
@@ -277,7 +278,7 @@ fn each_edge_puts_the_maximum_on_its_edge() {
             Edge::Top | Edge::Bottom => height,
         };
         let far = pairs[pairs.len() - 1] / pairs[0];
-        let expected = (-f64::from(extent - 2) / (spread_frac * f64::from(extent))).exp();
+        let expected = math::exp(-f64::from(extent - 2) / (spread_frac * f64::from(extent)));
         assert!(
             (far / expected - 1.0).abs() < 0.05,
             "{edge}: the far edge holds {far:.4} of the near one's charge, expected {expected:.4}"
@@ -374,7 +375,7 @@ fn leak_column_mean(params: &sensor::Params, x: u32, height: u32) -> f64 {
         .map(|y| {
             let channel = params.cfa.channel(x, y).index();
             let d = f64::from(y) + 0.5;
-            f64::from(leak.edge_e[channel]) * (-d / f64::from(leak.spread_px)).exp()
+            f64::from(leak.edge_e[channel]) * math::exp(-d / f64::from(leak.spread_px))
         })
         .sum::<f64>()
         / f64::from(height)
@@ -486,7 +487,7 @@ fn leak_luminance(params: &sensor::Params, width: u32) -> f64 {
         panic!("the preset does not meter the scene")
     };
     let falloff = (0..width)
-        .map(|x| (-(f64::from(x) + 0.5) / f64::from(leak.spread_px)).exp())
+        .map(|x| math::exp(-(f64::from(x) + 0.5) / f64::from(leak.spread_px)))
         .sum::<f64>()
         / f64::from(width);
     let luminance: f64 = (0..3)
@@ -528,7 +529,7 @@ fn scene_auto_exposure_takes_a_leak_back() {
     );
     // Within a stop, and in fact within a quarter: the gradient of the leak develops
     // through the tone curve a little apart from the even card it replaces.
-    let stops = (half_mean / clean_mean).log2();
+    let stops = math::log2(half_mean / clean_mean);
     assert!(
         stops.abs() < 0.25,
         "with the leak the frame is {stops:.2} stops off the clean one"
@@ -537,7 +538,7 @@ fn scene_auto_exposure_takes_a_leak_back() {
     let fixed = metered(clean(Mode::Still), AeMode::Fixed);
     let (fixed_clean, _) = shot(fixed.clone(), &card);
     let (fixed_half, _) = shot(leaky(fixed, leak_at(0.5)), &card);
-    let fixed_stops = (fixed_half / fixed_clean).log2();
+    let fixed_stops = math::log2(fixed_half / fixed_clean);
     assert!(
         fixed_stops > 0.5,
         "at a fixed exposure the leak brightened the card by only {fixed_stops:.2} stops"

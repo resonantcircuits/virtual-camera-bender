@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use vcb_core::afe::{self, Analog};
+use vcb_core::math;
 use vcb_core::power::Rail;
 use vcb_core::preset::{AfeBend, Mode, ResetBend, Resolution};
 use vcb_core::readout::{self, Layout, Stream};
@@ -298,7 +299,7 @@ fn a_weak_reset_walks_a_bright_run_into_black() {
     // The first line from power-on: the dark optical black leaves the diffusion empty,
     // and after n packets of e it holds q_n = (e / r) (1 - (1 - r)^n).
     let ob = chain.layout.ob_cols() as usize;
-    let charge = |n: i32| e / r * (1.0 - (1.0 - r).powi(n));
+    let charge = |n: i32| e / r * (1.0 - math::powi(1.0 - r, n));
     let mut fell = false;
     for n in 1..=12 {
         let expected = charge(n).min(swing) - ((1.0 - r) * charge(n - 1)).min(swing);
