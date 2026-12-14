@@ -3435,7 +3435,6 @@ dependencies = [
  "clap",
  "mimalloc",
  "toml",
- "tracing",
  "tracing-subscriber",
  "vcb_core",
  "vcb_io",
