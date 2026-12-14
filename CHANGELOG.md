@@ -5,6 +5,53 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Stage 22c
+
+The fix round: previews and thumbnails show the transfer loss and the CDS echo of the
+full render, and the gain modulation tilts.
+
+#### Fixed
+
+- The transfer-loss trail counts the camera's own rows. It kept its length in lines,
+  so on a small sensor it reached further across the frame: about 8 times on a 300 px
+  thumbnail and 14 times on the goldens' 120 rows. A virtual row now stands for its
+  share of the native rows, keeps the native split of the deferred charge between the
+  mosaic's two rows (one reservoir per colour), and passes the rest on at the native
+  pace, so the trail's extent across the frame agrees within 2 % at every size.
+- The movie readout's trail: the rows between the kept pairs travel as empty packets
+  that the horizontal register sums into the next read line, as Sony's line-decimated
+  readouts do (their smear grows by the packets summed per line), so the trail keeps
+  the still's extent instead of running four times longer. The first row of each pair
+  collects most of it.
+- `[bend.afe] cds_lag_px` counts periods of the camera's own clock at every
+  resolution, as the reset gate's `hold_px` does, and a smaller sensor's late sample
+  reads the mosaic colour the native lag reaches, interpolated along the line. A
+  preview showed a wider echo, and an even lag could turn odd on it.
+
+#### Added
+
+- `phase_skew` on `[bend.afe] gain_mod`, the extra phase step per line it has on
+  `inject`; 0 leaves the gain level as before. A *Phase skew* knob beside *Depth* in
+  the AFE panel's gain modulation.
+
+#### Changed
+
+- `a520-carrier-clash`: one carrier drives the input and the gain, at 13.62 MHz with
+  the skew 0.01 on both and the legacy's depth 0.25, in place of a 30 Hz square on the
+  gain. `a520-a540-melt` and `a520-reset-ghost` keep their values; their headers say
+  what previews and movies show now.
+- Every golden changes, since every preset has the camera's transfer loss. 28 move at
+  rounding level, a mean change under 0.1 of a level and at most 9 levels, but for 21
+  contour pixels of the bus bend in `a520-hpf` (up to 176 levels) and 4 in `a520-inv`
+  (15), and `a520-strip-repeat`, whose scan moves 12 % of its pixels by a few levels
+  and 53 by up to 29. `a520-a540-melt` (the trail no longer washes the 120-row
+  frame), `a520-reset-ghost` (a rim of 0.7 pixels for the old 10) and
+  `a520-carrier-clash` (retuned) change as intended, and `a520-card-rot`, whose
+  contact now hits other bytes of the scan, shows other shifted blocks and tints.
+- `docs/ARCHITECTURE.md` explains the clean camera's red and blue excess far from the
+  register: the trail carries charge into the other mosaic row, whose larger
+  white-balance gain develops it as colour.
+
 ### Stage 22p
 
 The same bytes on every platform.

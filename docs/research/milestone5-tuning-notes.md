@@ -203,3 +203,120 @@ unchanged: a description does not render.
 3. **`gain_mod` has no `phase_skew`**, so one oscillator cannot drive the input and the
    gain with the same tilt, as the legacy's carrier did.
 4. **No camera value change is needed** for these presets.
+
+## Fix round (stage 22c)
+
+The first three findings are fixed in the core; the presets that leaned on them were
+checked again on the sample at native resolution and at the gallery's 300 pixels
+(`--long-edge 300`), and in movie mode.
+
+**What changed.** The transfer-loss trail counts the camera's rows: a virtual row stands
+for `native_height / sensor_height` native rows, keeps the share of the deferred charge
+that stays within them and passes the rest on at the native pace, and the deferred
+charge keeps the native split between the mosaic's two rows (one reservoir per colour
+in each column), so the trail's extent across the frame and its tint are the native
+ones at every size. On a lit row with `cte` 0.97 the charge-weighted mean delay agrees
+within 2 % between the native sensor and sensors of 568, 300 and 160 pixels, and the
+share of the row's charge read on the other mosaic row within 2 %
+(`tests/readout_afe.rs`). The movie readout transfers only the kept rows' photodiodes;
+the rows between the pairs travel as empty packets which the horizontal register sums
+into the next read line, as the ICX489's smear figures show (frame, 4/10 and 4/20-line
+readout differ by the number of packets summed per output line, 2.5 and 5 times), so
+nothing of the trail is dumped and it keeps the still's extent in register rows: the
+native movie trail agrees with the still's within a line, where it ran four times
+longer. `cds_lag_px` counts periods of the camera's own clock, as `hold_px` does, and
+on a smaller sensor the late sample reads the mosaic colour the native lag reaches,
+interpolated along the line: an even lag stays even on a thumbnail. `gain_mod` has a
+`phase_skew` with the meaning it has on `inject`, and a knob in the AFE panel.
+
+| Round | Preset, change | Effect | Keep / drop |
+|---|---|---|---|
+| F1 | `a520-a540-melt` after the trail fix, native and 300 px | Native unchanged by eye (a mean of 1.7 levels, the two reservoirs' arithmetic); the thumbnail, a pink wash with the tree gone, now shows the native magenta melt, the tree and the drips | keep `cte` 0.99 |
+| F2 | `a520-a540-melt` in movie mode, native, 720 and 300 px | Native frames orange: the first row of each pair collects seven register rows of the trail, the second one, and at this loss nearly every packet trails, so the red and green row carries most of the charge. The 720 px preview is pink near the register and orange beyond it, the 300 px one pink | recorded in the header; a limit, below |
+| F3 | `a520-reset-ghost` after the lag fix, native and 300 px | Native unchanged; the thumbnail, which showed a broad orange and blue echo on a navy sky, shows the native fine relief with white rims | keep lag 10, mix 0.85 |
+| F4 | `a520-carrier-clash`: the gain at the carrier's 13,621,212 Hz with skew 0.01 and depth 0.15, 0.25 and 0.4; at depth 0.25 without the skew | With the skew the gain pumps in step with the input: the orange and blue bands deepen along the one tilt, strongest in the bright sky; 0.15 softer, 0.4 bolder. Without the skew, a plaid of level bands across the tilted ones (CC3) | 0.25, the legacy's depth, skew 0.01 |
+| F5 | `a520-carrier-clash` in movie mode and at 300 px | Movie: the fine hatch, the 30 Hz blocks gone. 300 px: a fine blue hatch, as before (below) | keep |
+
+| Preset | Golden hash (was) |
+|---|---|
+| `a520-a540-melt` | `6777746d76546f9a` (`9fbed58319c0f3f4`) |
+| `a520-carrier-clash` | `d7d247815b1f33c2` (`08d4d02225c0daf9`) |
+| `a520-reset-ghost` | `08c672cf9359deef` (`0c98e9de0f508340`) |
+
+Every other golden moved too, since every preset carries the camera's transfer loss:
+at rounding level, but for `a520-card-rot`, whose marginal contact now lands on other
+bytes of the scan (the changelog lists the numbers).
+
+**The clean camera's edge light** (stage 19d's open finding). A flat bright field
+through `a520-clean` develops about 2 % red and 1 % blue excess and a slightly brighter
+luminance in the rows far from the register, at native and match-input size, still
+and movie; a leak from either side shows the same in the middle and lower rows, and
+one from the top, beside the register, none. With `cte` 1 every edge is neutral within
+a few tenths of a per cent at every size and mode, the remainder on the leak's sides
+being its own still-mode smear, colourless charge which the white balance develops
+pink. The excess is the transfer loss: the trail carries about 1.7 % of each far
+packet into the other row of the mosaic, and the daylight balance, red 2 and blue 1.5
+against green, develops the green charge carried into the red and blue sites as more
+colour than the red and blue charge carried into the green sites takes away. Correct
+behaviour at the camera's `cte` of 0.99999, the interline datasheets' bound; a part at
+0.999999 would show a tenth of it. Explained in `docs/ARCHITECTURE.md`, "Readout".
+
+**The hot presets in movie mode** (stage 18's open check). `a520-heat-gun` and
+`a520-hot-board` movie frames of the sample match their stills within one or two
+levels in the sky and the water, no green crush: the optical black's exposure fix
+holds. On a 1.2 s clip they show the stills' grain and, for the hot board, its
+SDRAM specks on the dark areas. `a520-hot-reclock`'s movie frames are sheared in four
+of five sampled frames and the sheared ones wash pale, with a solid magenta lobe in
+the first corner of frames rendered singly; `a520-loose-sync` and the hot reclock at
+25 °C do the same, so it is the reclock's, not the heat's. It holds the picture less
+often than milestone 3's round C5 recorded ("mostly held frames"), probably because the
+movie's longer line slips further per line than the still's (not traced). Nothing
+fixed.
+
+**The sweep** (item 6). Every preset on the sample, native beside `--long-edge 300`,
+after the fixes:
+
+- Thumbnails that tell the truth: `a520-clean`, `-brownout`, `-chlorophyll`,
+  `-dc42-solarize`, `-dying-battery`, `-full-spectrum`, `-full-spectrum-hpf`, `-hpf`,
+  `-inv`, `-light-leak`, `-open-body`, `-loose-sync`, `-hot-reclock`, `-reclock-roll`,
+  `-sieve`, `-stuck-bit`, `-substrate`, and now `-a540-melt` and `-reset-ghost`.
+- Sized in sensor pixels or line periods by design, the bend's structure larger on a
+  small sensor (stage 22a's note; listed, not changed): `a520-heat-gun` (the grain is
+  per photosite, so the thumbnail is far grainier), `-hot-board` (each lost SDRAM bit
+  a whole thumbnail pixel: dense specks where the native ones vanish on reduction),
+  `-serial-noise` (the split greens' maze at the thumbnail's own pitch), `-cloud-solarizer`
+  and `-div` (the bus bend's time constants in pixels: a checker or a coarser texture
+  where the native is smooth or fine), `-a530-warp` (glitch bands at least one line
+  thick), `-reset-drag` (a missed run lies within one line of one mosaic colour, so its
+  streaks come out thick and blue), `-ground-loop` (the bands' edges are sharper,
+  likely the processor's black clamp lagging four of its own lines), and the
+  address-pin presets
+  `-mirror-bank` and `-s9000-tear` (the fold keeps its fraction of the frame only where
+  the size ratio is a power of two, as documented).
+- Not scale-free, outside `readout.rs` and `afe.rs`, for the orchestrator:
+  `a520-card-rot` (native: a black band from a closure of the marginal data contact
+  during the scan's burst; 300 px: clean) and `a520-strip-repeat` (native: a clean raw
+  and a black strip; 300 px: a dark frame of repeated strips). Both act on the
+  compressed buffer, whose size follows the image's; the likely causes, not traced,
+  are that a thumbnail's scan spends far less time in the SDRAM for a contact to hit,
+  and that `a11`'s weight is fixed in words while the scan shrinks. The memory and
+  codec stages own both.
+- In `afe.rs` but outside the documentation's promise: `a520-carrier-clash`'s
+  thumbnail shows a fine blue hatch for the native's bold orange and blue moire. The
+  carrier sits 121 kHz above half the native pixel clock, and the module promises
+  scale-freedom only for time scales of hundreds of pixels; the thumbnail samples the
+  carrier at its own, slower clock and aliases it elsewhere, and `phase_skew` steps
+  per virtual line, so the tilt flattens by the ratio of the line counts. A faithful
+  thumbnail would sample each oscillator at the native sample instants of the virtual
+  sample's colour within its span and average them (two sweeps per sub-step, one per
+  colour, stepping two native periods), and count the skew per native line; a model
+  change for the orchestrator to weigh, not made here.
+
+**Limits.** On a small movie sensor a virtual row pair stands for many native pairs,
+so a trail shorter than a virtual pair splits between the pair's two rows otherwise
+than natively: the melt's movie previews are pinker than its orange native frames.
+The trail's extent there is the native one within a line. A block model of the native
+pairs within each virtual pair, looking ahead to the pair's second row, would keep the
+split; not made here. A trail shorter than a virtual row lands at least one line from
+its packet on the other colour's row, since the nearer of that colour's rows is the
+next one: for the camera's own loss the tint is right and the displacement a pixel.
