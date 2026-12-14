@@ -69,13 +69,15 @@ fn photo(dir: &Path) -> PathBuf {
     path
 }
 
-/// A rail bend and a bus bend at match-input resolution with hands that wander far and fast.
+/// A rail bend and a bus bend on a 160-pixel match-input sensor with hands that wander far and fast.
 ///
 /// The rail's load and the bus bend's pot wander; jogs flip the bend's switches now and
 /// then, so a frame's look depends on where the hands are.
 fn drifting() -> Preset {
     let mut preset = presets::load_preset(&root().join("presets/a520-hpf.toml")).expect("shipped");
     preset.readout.resolution = Resolution::MatchInput;
+    // Half the clip's size: frames compare alike at any size and render four times faster.
+    preset.readout.long_edge = Some(160);
     preset.bend.rail = Some(RailBend {
         load_ma: 200.0,
         ripple_mv: 40.0,
