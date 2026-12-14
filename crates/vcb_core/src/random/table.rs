@@ -3,9 +3,9 @@
 //! Each section's ranges are built from a destructured value of the section's struct,
 //! with every field named, so a field added to a section fails to compile here until
 //! it has a range (an unused binding fails the lint gate). The bounds and scales are
-//! the app's knobs; the clean and destroyed ends come from the shipped presets and the
-//! tuning notes (`docs/research/*tuning*`): where a bend's look starts on the sample
-//! and where it buries the scene. Stage 23f tunes them by eye.
+//! the app's knobs, which read them from here; the clean and destroyed ends are set by
+//! eye on 300-pixel thumbnails, where a bend's look starts and where it is heavy but
+//! still leaves the scene (`docs/research/milestone6-tuning-notes.md`).
 
 use std::slice;
 
@@ -560,8 +560,8 @@ fn afe(rows: &mut Rows<'_>) {
         amplitude_v,
         phase_skew,
     } = inject.unwrap_or(fresh_inject);
-    // The knob stops at 1 MHz, too low: a carrier near half the 27 MHz pixel clock gives
-    // the colour moire (a520-carrier-clash), so the range reaches past the pixel clock.
+    // A carrier near half the 27 MHz pixel clock gives the colour moire
+    // (a520-carrier-clash), so the range reaches past the pixel clock.
     // The frequency sets the bands' spacing, not the damage: the roller draws it freely.
     let hertz = [1.0, 3e7, 1.0];
     let skew = |default| linear(-0.5, 0.5, 0.0, 0.05, default);
@@ -705,8 +705,8 @@ fn sensor(camera: &Camera, rows: &mut Rows<'_>) {
     let time = log([1e-4, 1.0, 1e-4], exposure, exposure * 4.0, exposure);
     rows.number("sensor.exposure_s", "s", time);
     // On a 300-pixel thumbnail the grain first shows at 117 °C and is heavy at 123 °C,
-    // which leaves the scene; the knob stops at 120 °C, the range reaches the model's
-    // 150 °C, since 130 °C buries the scene in grain.
+    // which leaves the scene; the range reaches the model's 150 °C, though 130 °C
+    // already buries the scene in grain.
     let temperature = temperature_c.unwrap_or(camera.sensor.reference_temp_c);
     let heat = linear(-20.0, 150.0, 117.0, 123.0, temperature);
     rows.number("bend.sensor.temperature_c", "°C", heat);
@@ -1007,7 +1007,7 @@ fn memory(camera: &Camera, rows: &mut Rows<'_>) {
         },
     );
     // From 105 °C the first lost bits, 116 °C a speckle a thumbnail shows, 120 °C a fifth
-    // of the samples, 125 °C buried (a520-hot-board); the knob stops at 120 °C.
+    // of the samples, 125 °C buried (a520-hot-board).
     let reference = temperature_c.unwrap_or(camera.memory.reference_temp_c);
     let heat = linear(-20.0, 150.0, 116.0, 122.0, reference);
     rows.number("bend.memory.temperature_c", "°C", heat);

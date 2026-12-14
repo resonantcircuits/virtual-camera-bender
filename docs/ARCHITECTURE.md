@@ -1248,11 +1248,12 @@ bus pins are those its ADC has within the bend's banks, the SDRAM's pins those i
 and a field that replaces a camera value defaults to that value. Each section's ranges
 are built from a destructured value of its struct, every field named, so a new field
 fails to compile there until it has a range; a test compares the table's keys with
-the leaves of a preset that sets every field. The knob bounds are the app's as they
-stand, with two widened: the AFE oscillators reach 30 MHz (the knob stops at 1 MHz, but
-a carrier near half the pixel clock makes `a520-carrier-clash`), and the sensor's and
-the SDRAM's temperatures 150 °C (the knobs stop at 120 °C, where the grain first
-shows; 125 to 130 °C buries the scene).
+the leaves of a preset that sets every field. The app's knobs read their bounds, scale,
+smallest step, default and unit from the table (`vcb_app::panels::Dial`), so a roll
+never leaves a knob and a knob always shows what a roll made. The AFE oscillators reach
+30 MHz, past the pixel clock, since a carrier near half of it makes
+`a520-carrier-clash`, and the sensor's and the SDRAM's temperatures 150 °C, though the
+grain first shows near 120 °C and 125 to 130 °C buries the scene.
 
 **Sections and families.** The roller works in twelve sections: the eleven bend
 sections, `Sensor` with the `[sensor]` exposure beside `[bend.sensor]` (a lowered

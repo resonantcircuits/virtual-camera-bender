@@ -83,8 +83,10 @@ from their knobs' ranges under one severity (`gentle`, `broken`, `wrecked` or
 description of what it holds. `--family` keeps a roll to one stage (`optics`, `sensor`,
 `readout`, `afe`, `bus`, `clock`, `power`, `memory`, `processor`); `--from <preset>`
 with `--family` or `--section` re-rolls that part of an existing preset and keeps the
-rest. Without `--seed` the seed comes from the clock and is printed, so a run can be
-repeated:
+rest. `--hands` also rolls the bender's hands for a video, a `[drift]` section from the
+same seed and band; with `--from` and neither `--family` nor `--section` it rolls the
+hands alone. Without `--seed` the seed comes from the clock and is printed, so a run can
+be repeated:
 
 ```sh
 vcb roll --out rolls --severity broken --count 8 --seed 42
@@ -249,7 +251,9 @@ Stage 22 adds a preset's JPEG quality, the processor's mosaic phase, the lens's 
 colour with a decentred element and CCD column and cluster defects, with their controls
 and three presets. Milestone 6 adds the roller of random presets: `vcb roll`, the app's
 Randomize bar, dice and the gallery's lab, and the bender's hands on the knobs during a
-video (`[drift]`), in the core, the command line and the app; tuning its feel is next.
+video (`[drift]`), in the core, the command line and the app, with the feel of its rolls
+and of the hands tuned by eye on photographs and clips
+(`docs/research/milestone6-tuning-notes.md`).
 A GPU path and more cameras are later milestones.
 
 ## Legacy version
