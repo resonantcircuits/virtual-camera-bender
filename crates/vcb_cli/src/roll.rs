@@ -1,9 +1,11 @@
 //! `vcb roll`: random presets from the roller, written as ordinary preset files.
 //!
 //! Each roll is [`vcb_core::random`]'s: a new camera from a seed within a severity band,
-//! or, with `--from`, an existing preset with one family or one section rebuilt. The
-//! file is named after the camera's rolled name, carries its description, and loads in
-//! every other command.
+//! or, with `--from`, an existing preset with one family or one section rebuilt. With
+//! `--hands` a roll also takes the bender's hands for a video, a `[drift]` section from
+//! the same seed and band ([`random::roll_drift`]); with `--from` and no part named it
+//! rolls the hands alone. The file is named after the camera's rolled name, carries its
+//! description, and loads in every other command.
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Display, Formatter};
@@ -65,6 +67,10 @@ pub(crate) struct RollArgs {
         conflicts_with = "family"
     )]
     section: Option<Section>,
+    /// Also roll the bender's hands for a video, a `[drift]` section from the same seed
+    /// and band; with --from and neither --family nor --section, roll the hands alone.
+    #[arg(long)]
+    hands: bool,
 }
 
 /// What a roll covers: the whole camera or one family.
@@ -113,6 +119,8 @@ enum Job {
         preset: Box<Preset>,
         section: Section,
     },
+    /// The hands of the preset at `path` rolled anew, everything else kept.
+    Hands { path: PathBuf, preset: Box<Preset> },
 }
 
 impl Job {
@@ -144,9 +152,13 @@ impl Job {
                 preset,
                 family,
             }),
+            (None, Coverage::All) if args.hands => Ok(Self::Hands {
+                path: path.clone(),
+                preset,
+            }),
             (None, Coverage::All) => bail!(
-                "--from re-rolls part of a preset: name the family with --family or the \
-                 section with --section"
+                "--from re-rolls part of a preset: name the family with --family, the \
+                 section with --section or the hands with --hands"
             ),
         }
     }
@@ -155,14 +167,26 @@ impl Job {
     fn camera(&self) -> &str {
         match self {
             Self::New { camera, .. } => camera,
-            Self::Family { preset, .. } | Self::Section { preset, .. } => &preset.camera,
+            Self::Family { preset, .. }
+            | Self::Section { preset, .. }
+            | Self::Hands { preset, .. } => &preset.camera,
         }
     }
 
-    /// Rolls the preset of `seed` within `band`, with its description.
-    fn roll(&self, camera: &Camera, seed: u64, band: Band) -> Preset {
+    /// Rolls the preset of `seed` within `band`, with its description, and with `hands` its drift.
+    fn roll(&self, camera: &Camera, seed: u64, band: Band, hands: bool) -> Preset {
+        let mut rolled = self.roll_part(camera, seed, band);
+        if hands {
+            rolled.drift = Some(random::roll_drift(seed, band));
+        }
+        rolled
+    }
+
+    /// Rolls the part of the preset the job names, without the hands.
+    fn roll_part(&self, camera: &Camera, seed: u64, band: Band) -> Preset {
         match self {
             Self::New { scope, .. } => random::roll(camera, seed, *scope, band),
+            Self::Hands { preset, .. } => preset.as_ref().clone(),
             Self::Family {
                 path,
                 preset,
@@ -201,13 +225,15 @@ impl Job {
             Self::Section { path, section, .. } => {
                 format!("{}-{section}-{seed}", source_stem(path))
             }
+            Self::Hands { path, .. } => format!("{}-hands-{seed}", source_stem(path)),
         }
     }
 
     /// The command that repeats the roll of `seed`, for the file's header.
     fn command(&self, args: &RollArgs, seed: u64) -> String {
         let band = args.severity;
-        match self {
+        let hands = if args.hands { " --hands" } else { "" };
+        let part = match self {
             Self::New { camera, .. } => format!(
                 "vcb roll --camera {camera} --family {} --severity {band} --seed {seed}",
                 args.family
@@ -220,7 +246,12 @@ impl Job {
                 "vcb roll --from {} --section {section} --severity {band} --seed {seed}",
                 path.display()
             ),
-        }
+            Self::Hands { path, .. } => format!(
+                "vcb roll --from {} --severity {band} --seed {seed}",
+                path.display()
+            ),
+        };
+        format!("{part}{hands}")
     }
 }
 
@@ -262,7 +293,7 @@ pub(crate) fn run(args: &RollArgs) -> Result<()> {
     let mut taken = BTreeSet::new();
     for index in 0..u64::from(args.count) {
         let seed = first.wrapping_add(index);
-        let preset = job.roll(&camera, seed, args.severity);
+        let preset = job.roll(&camera, seed, args.severity, args.hands);
         preset
             .validate()
             .with_context(|| format!("the roll of seed {seed} is invalid"))?;
@@ -280,8 +311,12 @@ pub(crate) fn run(args: &RollArgs) -> Result<()> {
             bends.join(",")
         };
         let description = preset.description.as_deref().unwrap_or_default();
+        let hands = preset
+            .drift
+            .map(|drift| format!(" hands={:?}", crate::drift_summary(&drift)))
+            .unwrap_or_default();
         println!(
-            "{} seed={seed} bends={bends} description={description:?}",
+            "{} seed={seed} bends={bends}{hands} description={description:?}",
             path.display()
         );
     }
