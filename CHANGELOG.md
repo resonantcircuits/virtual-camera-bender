@@ -5,6 +5,71 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Stage 23c
+
+The randomizer in the app: a Randomize bar, a die on every bend block, Back, and every
+knob reading its range from the core's table; offscreen screenshots of the window.
+
+#### Added
+
+- A Randomize bar under the toolbar: the severity band (gentle, broken, wrecked,
+  explore), *New camera* (N), which rolls a whole camera with `random::roll`, and the
+  nine family buttons, which roll one family with `random::roll_family` and keep the
+  rest. A new camera keeps the session's readout mode, resolution, long edge and
+  orientation and the scene's settings; the JPEG quality and the noise seed are the
+  roll's. It shows its rolled name in the preset picker as the file stem it would be
+  saved under (`a520-warped-box-96 (unsaved)`), counts as unsaved until saved, and
+  "Save preset" suggests that name. A family roll of a rolled camera writes its
+  description anew under its name. The preset's description shows beside the picker.
+- A die and a reset (↺) beside the name of every bend block and the processor panel.
+  The die rolls the block alone at the bar's band (`random::roll_section`) and leaves
+  every other byte of the preset; on a block that is off it switches the block on. The
+  optics' filter and lens and the sensor's heat and damaged array, two blocks of one
+  section each, take their own fields from the section's roll, trying the next seeds
+  until the roll sets them. The reset switches the block off, returns it to the
+  panel's fresh values and takes its fields out of the preset.
+- *Back* (Cmd+Z) and *Forward* (Shift+Cmd+Z): the preset before the last roll, block
+  reset or preset change and the one Back left, 64 steps; the app had no undo.
+- The bar's *Seed* shows the last roll's seed; a typed seed, with Enter or ↻, repeats
+  the last roll with it from the preset that roll started from.
+- `vcb_app::roll`: one place that turns a roll request (scope, band, seed) into a
+  preset, and the history, for stage 23d's lab to reuse; `App::command` carries out a
+  roll, a band, a reset, back, forward, a preset file, a scroll to a panel or a block,
+  and the gallery from outside the window.
+- `vcb_app::offscreen` and `cargo run -p vcb_app --example screenshot`: the real app
+  drawn offscreen by `egui-wgpu` into a texture and saved as PNG, with no display,
+  window or surface, after the full render and the gallery's thumbnails have landed;
+  it takes the photo, a preset, the window's size and scale, a panel or block to
+  scroll to, the gallery, rolls, resets, back, and where the pointer rests.
+- Tests: `randomize` (every knob drawn against the range table and every numeric field
+  drawn, every shipped preset within its knobs, every block rolled on in every band,
+  a die changing its block's fields alone, the band and family reaching the core,
+  a new camera applied and rendered as unsaved, back and forward, the seed's repeat,
+  resets, a die and a reset clicked, the gallery and the picker with a rolled preset),
+  `offscreen` (skipped without a GPU), and the new shortcuts.
+
+#### Changed
+
+- Every knob of a bend and every processor setting reads its bounds, scale, smallest
+  step, default and unit from `random::Ranges` through a `panels::Dial`, which adds the
+  panel's display scale, unit and decimals; the knobs' literals are gone, and the
+  sensor panel's copy of the trap capacity's default with them. The table's deviations
+  apply: the AFE oscillators reach 30 MHz (they stopped at 1 MHz, short of
+  `a520-carrier-clash`'s 13.6 MHz), the sensor's and the SDRAM's temperatures 150 °C,
+  the HD lock's smallest step is 0.1 px (it was 1 px, above `a520-reclock-roll`'s
+  window), and the noise-reduction and sharpening radii reach 20 and 10 pixels of the
+  native width, fewer of a smaller frame (they reached 20 and 10 pixels of any frame).
+- The range table (`vcb_core::random`) takes stage 22d's knobs for the fields of stage
+  22b: the lateral colour turns 2 % either way, not 5 %; the defect densities show 0.1
+  per MP as their smallest step, not 0.01; the trap capacity starts at 10 e, not 1 e.
+  No roll changes. The core's hand-copied knob test (`every_panel_knob_lies_within_its_range`)
+  goes; the app's knob walk replaces it.
+- The inspector's tests click the strip within the inspector, since the Randomize bar
+  names the families as the strip names its stages, and scroll to the blocks the bar's
+  height now puts below the fold.
+- `presets::Current::saved` is an `Option`; `Current::rolled` makes a roll's.
+- No golden changes.
+
 ### Stage 22d
 
 The models of stage 22b get their controls, three presets and the guide.

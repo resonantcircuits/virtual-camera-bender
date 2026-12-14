@@ -96,7 +96,27 @@ data pins and the supply rail, under a signal-path strip that lights every bent 
 a 720-pixel preview and releasing it renders the full frame; the camera keeps running
 between renders until "Reset circuit". Videos get a scrubber, frame steps and play
 through the preview camera, and "Export video…" renders a clip to H.264 or ProRes in
-the background. `docs/USER-GUIDE.md` explains every control and the shortcuts.
+the background. A Randomize bar rolls a new camera or one family of bends at a chosen
+severity, a die on every bend block rolls that block alone, and Back returns to the
+preset before a roll. `docs/USER-GUIDE.md` explains every control and the shortcuts.
+
+### Development notes
+
+The app's window can be saved as PNG without a display, a window or a logged-in
+session: the real app runs offscreen and is drawn on the GPU (`vcb_app::offscreen`).
+
+```sh
+cargo run --release -p vcb_app --example screenshot -- shot.png samples/sample-01.jpg \
+  --preset presets/a520-tourist.toml --block lens --scale 2
+```
+
+It waits for the full render (and the gallery's thumbnails) before it draws. Options
+set the window's `--size` and `--scale`, scroll the inspector to a `--panel` or a
+`--block`, open the `--gallery`, roll (`--band wrecked --seed 42` rolls a new camera
+from a seed, `--roll camera|<family>|block:<name>` with a fresh one), `--reset` a block,
+go `--back`, and rest the `--pointer` at a point to show a tooltip; `--help` lists them.
+`VCB_APP_SCREENSHOT=<png> cargo run --release -p vcb_app -- <file>` saves the real
+window instead, which paints only while the display is on and the session unlocked.
 
 ## Cameras and presets
 

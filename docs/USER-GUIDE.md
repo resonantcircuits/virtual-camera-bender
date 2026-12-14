@@ -54,7 +54,15 @@ three. Click a stage to scroll to the panel of what bends it, or to its own pane
 nothing does. Bend panels have an on/off switch in their title, with its position
 named beside it, and remember their settings while off; the lens, the sensor bend,
 the damaged array, the light leak, the reset gate and the serial link, blocks in the
-Optics, Sensor and AFE panels, have theirs beside the block's name.
+Optics, Sensor and AFE panels, have theirs beside the block's name. Beside every bend
+block's name sit a die, which rolls that block anew (see *Randomize* below), and ↺,
+which switches the block off and returns it to its fresh values; the processor panel
+has both too, for all its settings and the JPEG quality.
+
+Every knob of a bend, and every processor setting, takes its range, its scale and
+the camera's value it starts dimmed at from the camera's range table in the core,
+the same table the randomizer rolls from, so a roll never leaves a knob's travel and
+a knob always shows what a roll made.
 
 **Scene.** *Headroom* (×, 1 to 16): how much brighter than reference white the
 input's clipped white really was; 1 takes the photo as it is. *Shoulder start* (% of
@@ -101,7 +109,7 @@ time read-only, at most one frame (66.7 ms at 15 fps). *Smear* shows whether lig
 reaches the CCD during transfer: off for stills, on for movie.
 
 *Sensor bend* (a block with its own switch; the sensor stock or bent). *Temperature*
-(°C, −20 to 120): a heat gun or freeze spray on the CCD, dimmed at the camera's
+(°C, −20 to 150): a heat gun or freeze spray on the CCD, dimmed at the camera's
 25 °C until moved and returned there by ↺; the dark current doubles every 6 °C, and
 with it the grain, the hot pixels and the output amplifier's glow in the corner the
 readout starts from, while the read noise rises. *Substrate bias* (V, 8 to 16): a pot
@@ -196,7 +204,7 @@ register glitches, bands of lines shifted sideways. *Glitch shift* (% of line, 5
 
 **Analog front end** (bend). The *injected oscillator* adds a waveform (sine,
 square, saw or sample-and-hold noise) before the gain. *Frequency* (Hz, 1 to
-1 000 000) sets band spacing; the panel shows the lines per cycle, so 1 kHz gives
+30 000 000) sets band spacing; the panel shows the lines per cycle, so 1 kHz gives
 bands about 7.6 lines apart. *Amplitude* (V, 0.005 to 0.2) sets their strength.
 *Phase skew* (cycles per line, −0.5 to 0.5) tilts them. *Gain modulation* swings
 the amplifier's gain by *Depth* (%, 5 to 50) at its own *Frequency*, with its own
@@ -257,7 +265,7 @@ the two clocks in percent and the sensor's line time in µs. *Drift* (ppm, 0 to
 10 000): a slow wander of the oscillator. *Drift rate* (Hz, 0.01 to 10): how fast it
 wanders. *Supply sensitivity* (ppm/V, −5000 to 5000; 1000 for the LTC1799): how far
 the frequency moves per volt the rail leaves 3.3 V, so only with the Power bend on.
-*HD lock* (px, 0 to 1000; 0 is free-running): the processor's window for catching
+*HD lock* (px, 0, then 0.1 to 1000; 0 is free-running): the processor's window for catching
 the sensor's line start; the panel shows how far each line slips, and a wider window
 holds every line.
 
@@ -276,7 +284,10 @@ makes of the sensor. In the preset it is `[isp] cfa_phase = [dx, dy]`, each 0 or
 gain* (×, 1 to 3); *Servo lag* (s, 0.1 to 2). *Tone*: *Contrast* (×, 0.8 to 1.6),
 *Toe* (% of white, 0 to 5), *Shoulder* (% of range, 0 to 30). *Chroma NR* and *Luma
 NR* (px, 0 to 5) blur colour and flat luma; *Sharpen radius* (px, 0.5 to 2) and
-*gain* (×, 0 to 1.5) set the unsharp mask. *Auto-exposure*: fixed, scene (meters
+*gain* (×, 0 to 1.5) set the unsharp mask. The radii are in pixels of the full
+render and the preset keeps them as fractions of its width, so their knobs reach 20
+(chroma) and 10 pixels of the native 2272-pixel width, and as many fewer of a
+smaller frame's as keep the look. *Auto-exposure*: fixed, scene (meters
 each frame) or servo (lags, as in movie mode), with *Target* (% of white, 10 to
 30) and *Servo lag* (s). The JPEG encoder's quality in effect, the preset's or the
 camera's for the readout mode, and its chroma subsampling are shown read-only.
@@ -288,7 +299,7 @@ data pins; a fourth control says whether the compressed JPEG lies in the same ch
 pin set back to sound keeps its settings, and the panel writes back a preset's faults,
 temperature and compressed buffer as it found them.
 
-*Retention* comes first. *Temperature* (°C, −20 to 120): a heat gun on the board or
+*Retention* comes first. *Temperature* (°C, −20 to 150): a heat gun on the board or
 freeze spray on the chip, dimmed at the camera's 25 °C until moved and returned
 there by ↺. A cell holds its bit as charge that leaks away, and the controller
 refreshes every row every 64 ms; the cells' retention spreads log-normally around a
@@ -352,6 +363,48 @@ battery raises it. Below, the camera's rail with its thresholds (the AFE locks o
 below 2.7 V, the processor browns out below 2.4 V, the bend's logic stops below
 2.0 V), and the voltage the set load holds, with its lowest under spikes and ripple.
 
+## Randomize
+
+The Randomize bar under the toolbar rolls the camera's circuits, the way a bender
+patches a camera: a coherent set of bends with physical values, under one severity.
+Pick the severity first: *Gentle* (a photograph with something wrong with it),
+*Broken* (strong damage over a scene that still reads), *Wrecked* (destruction that
+still shows there was a scene) or *Explore* (anything between). One severity drawn in
+that band sets every value of a roll.
+
+*New camera* (N) rolls a whole camera: a story of what the bender did (a solder
+bridge, a dying battery, a heat gun, ribbon damage, a reclock, an open body, card
+rot, interference, a knock, the firmware, and at higher severity a mixture), its
+circuits with their values, and a name, which shows in the preset picker as the file
+name it would be saved as (`a520-warped-box-96 (unsaved)`), with the preset's
+description beside the picker, starting with the name. It keeps the readout's mode,
+resolution, long edge and orientation and the scene's settings, which belong to your
+session rather than to the circuits; the noise seed is the roll's. The family buttons
+(*Optics*, *Sensor*, *Readout*, *AFE*, *Bus*, *Clock*, *Power*, *Memory*, *Processor*)
+roll one family's sections anew, one or two of them, and keep every other section and
+the seed; a rolled camera's description follows. The die beside a block's name rolls
+that block alone at the bar's severity and leaves every other byte of the preset as
+it is; a die on a block that is off switches it on. The optics' filter and lens, and
+the sensor's heat and damaged array, are separate blocks of one section: each die
+rolls its own fields only. The sensor bend's die rolls the exposure with the heat and
+bias, since a lowered bias blooms only under a long exposure.
+
+A rolled preset is ordinary: every control shows what the roll made and moves it,
+and "Save preset" asks for a file, suggesting the rolled name. Until saved it counts
+as unsaved, with an asterisk in the window's title.
+
+*Back* (Cmd+Z) returns to the preset before the last roll, block reset or preset
+change (from the picker, the gallery or a file), and *Forward* (Shift+Cmd+Z) to the one
+Back left; edits made after a roll come back with it. The app keeps 64 steps. Both
+keys wait while a text field has the keyboard, which keeps its own undo.
+
+*Seed* shows the last roll's seed. Type another and press Enter, or click ↻, to roll
+the same thing again (a new camera, a family or a block, at the same severity) from
+the preset the last roll started from, with that seed; before any roll it rolls a new
+camera with it. The same seed, severity and starting preset give the same roll every
+time, and a new camera's seed is the noise seed the Readout panel shows, so a camera
+is found again by its seed and its severity.
+
 ## The gallery
 
 "Gallery", beside the preset picker, or G opens the gallery over the image: every
@@ -410,8 +463,10 @@ write the preset as TOML; the shipped presets are never overwritten.
 | ← / → | Previous / next video frame |
 | P | Play or stop |
 | G | Open or close the gallery; in it, arrows to move, Enter to apply, Escape to close |
+| N | Roll a new camera at the Randomize bar's severity |
+| Cmd+Z / Shift+Cmd+Z | Back to the preset before the last roll or preset change / forward again |
 
-Single keys act only while no text field is being edited.
+Single keys, and Cmd+Z and Shift+Cmd+Z, act only while no text field is being edited.
 
 ## What to try first
 
