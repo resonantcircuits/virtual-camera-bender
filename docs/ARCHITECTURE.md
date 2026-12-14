@@ -675,6 +675,42 @@ a reset bus bend and a forgotten servo, or `Rebuilt`, so a caller such as the ap
 whether the next frame continues the sequence or starts it afresh. A rejected preset
 changes nothing.
 
+The contract holds across platforms: Linux, macOS and Windows, x86_64 and aarch64,
+debug and release builds give the same bytes. Rust's `f32` and `f64` methods `exp`,
+`ln`, `powf`, `sin` and their kin call the platform's maths library, and their
+precision is unspecified: glibc, Apple's libm and the Microsoft C runtime differ in
+the last bit, and the compiler may fold a call with constant arguments at build time
+through the build machine's library. One such bit in a noise draw, a decay or a table
+entry can move an output level; `a520-hot-board`'s golden, written on Linux, failed on
+macOS by one level in 38 pixels of one 8 by 8 block. Every transcendental function
+therefore comes from `vcb_core::math`, thin functions over the pure-Rust `libm` crate
+(a port of musl's), whose results depend on their arguments alone, and `clippy.toml`
+disallows every float method of unspecified precision, so a new call fails the lint
+gate. The exactly rounded operations, `+ - * /`, `sqrt`, `mul_add`, `abs`, `floor`,
+`round` and `rem_euclid`, give the same bits everywhere and stay on `f32` and `f64`.
+`libm`'s `arch` feature swaps in the hardware's `sqrt`, `fma` and `rint` on x86_64 and
+aarch64, which are exactly rounded, and nothing else. The Gaussian draws, several per
+photosite, take their cosine from `math::cos_turns`: the 24-bit uniform is a fraction
+of a turn, reduced exactly to the nearest quarter, and short Taylor polynomials in
+plain multiplications and additions finish it, within one unit in the last place and
+at a quarter of the cost of `libm`'s `cosf`. The app's icon and its viewport zoom keep
+the platform's maths, since they reach only the screen.
+
+The rest of the path from input pixels to output bytes:
+
+| Source of divergence | Verdict |
+|---|---|
+| Transcendental functions | Fixed: `vcb_core::math`, enforced by `clippy.toml` for the core, the CLI, the app's panels and every test. |
+| `powi` | Fixed: the intrinsic's order of multiplication is unspecified; `math::powi` squares and multiplies in a documented order. |
+| `mul_add` | The same everywhere: fused and rounded once. On x86_64 without the FMA feature it calls the C runtime's `fma`, which glibc and the Microsoft runtime round correctly: slower there, not different. |
+| Float reductions under rayon | The same everywhere: parallel passes work per row or per chunk, and sums across rows run sequentially in row order (the scene's exposure metering); the one cross-thread `reduce` is a boolean OR. A render on one thread gives the golden bytes. |
+| `HashMap` iteration | None in the render path; the one `HashMap` is in a unit test of the Huffman tables. |
+| `usize` | All three platforms are 64-bit. The noise hashes and streams take `u32` and `u64` only, so a 32-bit target draws the same values. |
+| Debug and release | The same bytes: neither profile contracts `a * b + c` into a fused operation or reorders float arithmetic, and `libm` differs between them only in checks that change no result. The goldens pass in both, and `vcb render` reproduces them in both. |
+| Input to scene | The same everywhere: `Scene::from_srgb8` decodes through a table of `math::powf`. |
+| Decoding the input file | Outside the simulator. The `image` crate decodes JPEG with `zune-jpeg`, which picks AVX2 or NEON code for the inverse DCT, the upsampling and the colour conversion where the CPU has it, without a promise that it rounds as the scalar code does; `image` offers no switch, and pinning it would mean calling `zune-jpeg` directly. `samples/sample-01.jpg` renders to the same bytes on an aarch64 Mac and an x86_64 Windows machine through four presets. PNG decoding is integer arithmetic. Video frames come from ffmpeg, whose decoders and `scale` filter (with a long edge) are its own. |
+| Encoding the output | The same everywhere: the `image` crate's JPEG encoder converts colour in fixed point, transforms in integers and quantises with IEEE division and rounding, and PNG compresses with pure-Rust deflate. ffmpeg's video encoders are outside the simulator. |
+
 ## 6. Configuration
 
 Camera files (`cameras/<name>.toml`) hold `[camera]`, `[sensor]`, `[lens]`, `[still]`,
@@ -765,7 +801,7 @@ stages feel publishes a buffer they read, as the rail does.
 
 ## 7. Testing and validation
 
-Tests of the public API live in `crates/*/tests/`, one file per area (`noise`,
+Tests of the public API live in `crates/*/tests/`, one file per area (`math`, `noise`,
 `timing`, `config`, `stages`, `clean_camera`, `readout_afe`, `bus`, `codec`,
 `simulator`, `interactive`, `servo`, `optics`, `power`, `capture`, `memory`,
 `milestone3_plumbing`, `sensor_bend`, `reset`, `stage19_plumbing`, `serial`, `leak`,
@@ -793,7 +829,12 @@ The golden tests guard against unintended change: a synthetic 160 by 120 scene (
 gradient, a bright disc, a dark rectangle) goes through each preset in still mode at
 match-input resolution with the preset's own seed, and the frame's FNV-1a hash must equal
 `crates/vcb_core/tests/golden/<preset>.hash`, beside which lies the golden PNG.
-`VCB_UPDATE_GOLDEN=1` rewrites hashes and PNGs after an intended change. Each preset
+`VCB_UPDATE_GOLDEN=1` rewrites hashes and PNGs after an intended change. The hashes
+hold on every platform and in both build profiles: a render on one thread must give
+them too, `vcb render` must reproduce two of them through the files, and `cargo test
+--release` checks the release build. The `math` tests pin a handful of the module's
+results, and the noise tests a few Gaussian draws, to exact bits, so a `libm` upgrade
+that changes a result shows there before it shows in the goldens. Each preset
 renders with its own seed, so a preset whose bend depends on its seed's draws, such
 as `a520-serial-noise` and `a520-card-rot`, ships a seed whose first frame shows the
 bend. At 160 by 120 the memory map is scaled, so the raw passes the scaled
@@ -879,6 +920,16 @@ through two marginal contacts. Whole frames take 532.4 ms with `a520-card-rot` a
 memory bend leaves the scan out of reach: the scan's path costs 45 to 60 ms on the
 bench scene, about a tenth of a frame. Without `reaches_jpeg` the frame takes the
 direct round trip and costs nothing more.
+
+Stage 22p's portable maths was timed on the Apple M2 against the platform's, base and
+change back to back (whole-frame medians repeat within 0.6 % between runs there).
+`libm` is slower than Apple's library in places, `pow` and `powf` up to ten times, but
+no hot loop calls them; `cosf` is a third slower, and the Gaussian draws, which call it
+several times per photosite, take `math::cos_turns` instead, so `sensor::expose` takes
+43.9 ms against 45.6 ms. `afe::process` takes 62.8 ms against 62.1 ms and, with the
+reset drag's stretches, 68.0 ms against 65.5 ms; `readout::read` 1.21 ms against
+1.02 ms. Whole frames take 164.1 ms against 166.2 ms clean, 237.1 against 238.3 ms
+with the HPF bend, and between 1.3 % less and 1.2 % more over the other presets.
 
 ## 9. Extension points and known limitations
 
