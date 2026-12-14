@@ -1326,3 +1326,54 @@ In progress: stage 23d (the lab in the gallery, the Drift panel, play and export
 applying drift, and a first `random::roll_drift`) and stage 23f (feel). After them a
 review pass over the milestone's new code and the documents. Not yet seen by a
 person: every control built since stage 15, the Randomize bar, the dice, the lab.
+
+### Status (2026-12-14, evening): milestone 6 complete
+
+Milestone 6 is complete, merged and pushed on `main`. Gates green on the Mac with 64
+suites and 734 tests; the whole workspace's tests also pass on the Linux VM and on the
+Windows VM (with ffmpeg present on both, so the video tests ran), and the goldens and
+the pinned roll and drift bytes are the same on all three.
+
+- **23d, the lab and drift in the app.** The gallery has a second mode, the lab: a
+  batch of rolled candidates on the loaded image (as many as the grid shows, 4 to 16),
+  each applied, kept as a preset file or discarded; the batch survives closing. A
+  Drift panel with its die; play, scrub and export apply the core's drift as
+  `vcb render-video` does; `random::roll_drift`, and New camera rolls the hands too
+  while a video is loaded. The lab's family choice rolls new cameras of that family
+  alone.
+- **23f, feel.** Tuned by eye on three of the user's photographs, 100 rolls a band:
+  gentle rolls that look clean fell from 44 to 20, broken rolls that bury the scene
+  from 19 to 5, wrecked rolls that are flat from 14 to 4 and with nothing of the scene
+  left from 37 to 16. The rail and the reclock are placed so no band reaches a dead
+  frame; sections per roll 1 to 3; the hands' speed follows the severity and the CDS
+  lag is held still; `vcb roll --hands`. `docs/research/milestone6-tuning-notes.md`
+  holds every changed value and the questions for the user's testing round.
+- **Stage 24, review and consistency pass.** A click in the inspector was lost when a
+  render arrived between its press and its release (a Readout line that appeared with
+  the first render moved the widgets below it): the line is always drawn and each panel
+  has its own id scope. A video frame still decoding no longer counts as its full
+  render. A processor roll keeps the preset's colour matrix. A hand-written description
+  is no longer taken for a rolled name. The README, the guide, the architecture
+  document and the changelog corrected against the code.
+
+Open for the user:
+
+- A testing round by hand: nobody has clicked the app since stage 15 (the stage 22
+  controls, the Randomize bar, the dice, the lab, the Drift panel). Then a version and
+  a tag; the workspace still says 0.1.0 and the last tag is `v0.3.0`.
+- Where kept and saved presets live when the app runs from a bundle: today Keep writes
+  into the bundle's own `presets/`, which an update loses. Options: a user folder in
+  `~/Library/Application Support/Virtual Camera Bender/presets` listed after the
+  shipped one; the same in `~/Documents`; or always a user folder, also from a
+  checkout.
+- Small behaviours the review left as they are: the Processor panel's reset drops the
+  colour matrix its hint says is kept; a family roll of a shipped preset keeps the
+  preset's old description; an export that starts after 0 s starts its hands at 0 s
+  (as `vcb render-video --start` does) where the scrubber uses the clip's time; heat
+  rolls within a band read alike.
+- From the fix round: the camera's `cte`, 0.99999, is the datasheet's worst case and
+  sets the clean camera's edge tint; the thumbnails of the compressed-buffer presets
+  and of `a520-carrier-clash` differ from native; hot photosites thin out on small
+  sensors.
+- Still undecided: the vertical roll, and the post stage's two candidates
+  (generational recompression, the OSD datestamp).
