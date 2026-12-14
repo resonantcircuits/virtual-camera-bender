@@ -490,7 +490,10 @@ fn the_export_moves_the_knobs_as_render_video_does() {
     }
     assert_eq!(index, 20);
 
-    // And the file the export writes holds the frames render-video's file holds.
+    // And the file the export writes holds the frames render-video's file holds. Both
+    // files are encoded here, by the same ffmpeg with the same settings, and x264 gives
+    // the same stream for the same frames unless asked not to (`--non-deterministic`),
+    // so the comparison holds on any machine without a stored reference.
     let exported_path = dir.join("export.mp4");
     export(&camera, &preset, clip, exported_path.clone());
     let exported = decoded(&exported_path);
