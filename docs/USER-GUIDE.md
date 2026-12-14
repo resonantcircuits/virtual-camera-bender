@@ -189,8 +189,9 @@ blocks fine detail, most visible on a small sensor. It reaches the still and the
 alike, and the compressed buffer in a bent memory. In the preset it is `[readout]
 jpeg`, and `--jpeg` on the command line. *Orientation*: how the camera is held; auto
 turns it for tall images.
-*Seed* (0 to 4 294 967 295): the noise; R draws a new one. Below: the derived sensor and
-output size, with the long edge that limits them, and the clocks.
+*Seed* (0 to 4 294 967 295): the noise; R draws a new one. Below: the frames the camera
+has run since power-on, the derived sensor and output size, with the long edge that
+limits them, and the clocks.
 
 **Clocks** (bend). *Transfer loss* (ppm, 0.1 to 100 000): charge left behind per
 vertical transfer; the A520 loses 10, 1000 smears highlights downwards by a couple

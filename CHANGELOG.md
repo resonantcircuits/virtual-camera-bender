@@ -5,6 +5,42 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Stage 24
+
+A review and consistency pass over everything since `v0.3.0`.
+
+#### Fixed
+
+- A click in the inspector is no longer lost when a render or an opened file arrives
+  while the button is down. The readout panel's power-on line appeared only after the
+  first full render, so every panel below moved down a row and every widget after it
+  took another id; the line now reads 0 frames until then, and each panel's widgets
+  take their ids under the panel's own. This was the flaky dice test in `randomize`
+  (about one run in six under load).
+- `App::shows_full_render` and the image export took the last frame's full render for
+  a newly chosen video frame's while that frame decoded, so an image export in that
+  time wrote the last frame under the chosen frame's name.
+- A processor roll (its die, a processor family roll, `vcb roll --from` with the
+  processor) keeps the preset's colour matrix, `[isp] xyz_to_cam`, which no roll sets.
+- `random::name` reads a rolled name only, words ending in a hyphen and a number, so a
+  re-roll of part of a shipped preset no longer keeps its opening phrase as a name
+  ("The camera as built: a sagging supply rail …"); `vcb roll` then names it after the
+  source's file stem.
+
+#### Changed
+
+- Tests: a click held while a file opens, the readout panel's height before the first
+  render, a video frame still decoding, a processor roll's colour matrix and the
+  shipped presets' descriptions. The app's drift tests render on a 160-pixel sensor
+  and the decoding test at match-input size (29 s and 13 s before, 9 s and 1.3 s now).
+- `vcb_cli` drops the `tracing` dependency it never used.
+- Documents: the README's roller status, `vcb roll --hands` and Rust version; the
+  guide's knob ranges for the clocks, the AFE, the bus and the processor and the
+  readout's power-on line; the architecture's knob bounds (the panels read the core's
+  table), a processor roll's colour matrix and its list of test files; the range
+  table's comments; this changelog's stage entries in order.
+- No golden changes; no roll of a preset without a colour matrix changes.
+
 ### Stage 23f
 
 The roller's feel, tuned by eye on the user's photographs at the gallery's 300 pixels,
